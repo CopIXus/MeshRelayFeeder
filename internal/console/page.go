@@ -1,0 +1,376 @@
+package console
+
+const loginHTML = `<!DOCTYPE html><html lang=en><head>
+<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>MeshRelay Feeder · Sign in</title>
+<style>
+:root{--bg:#0b1017;--card:#131a24;--line:#253043;--text:#e6edf6;--muted:#8d9bb0;--acc:#3dd68c;--field:#0e141d;--fb:#33425a}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;font:15px/1.4 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+.card{width:min(380px,92vw);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px}
+h1{margin:0 0 6px;font-size:1.15rem}p{margin:0 0 16px;color:var(--muted);font-size:.85rem}
+label{display:block;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:4px}
+input{width:100%;background:var(--field);color:var(--text);border:1px solid var(--fb);border-radius:8px;padding:10px;font:inherit}
+button{margin-top:14px;width:100%;border:0;border-radius:8px;padding:11px;font:inherit;font-weight:700;background:var(--acc);color:#05230f;cursor:pointer}
+</style></head><body>
+<form class=card method=post action=/login>
+<h1>MeshRelay Feeder</h1>
+<p>Sign in to manage channels, MeshRelay servers, and updates.</p>
+<label>Password</label><input type=password name=password autofocus required>
+<button type=submit>Sign in</button>
+</form></body></html>`
+
+const consoleHTML = `<!DOCTYPE html><html lang=en><head>
+<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>MeshRelay Feeder</title>
+<style>
+:root{--bg:#0b1017;--card:#131a24;--card2:#19222f;--line:#253043;--text:#e6edf6;--muted:#8d9bb0;
+--acc:#3dd68c;--acc2:#2eb877;--bad:#ff6b7a;--warn:#f0c14a;--field:#0e141d;--fb:#33425a}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text)}
+.wrap{max-width:860px;margin:0 auto;padding:0 14px 110px}
+header{position:sticky;top:0;z-index:5;background:rgba(11,16,23,.92);backdrop-filter:blur(6px);
+border-bottom:1px solid var(--line);margin:0 -14px 14px;padding:10px 14px;display:flex;align-items:center;gap:10px}
+.ht{flex:1;min-width:0}.ht h1{font-size:1.2rem;margin:0;line-height:1.2}
+.ht small{display:block;font-size:.7rem;color:var(--muted);font-weight:600;letter-spacing:.05em;text-transform:uppercase}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--card2);font-size:.75rem;font-weight:700}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.dot.ok{background:var(--acc)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;scroll-margin-top:84px}
+.card>h2{margin:0 0 12px;font-size:.9rem;font-weight:700;display:flex;align-items:center;gap:8px}
+.card>h2 small{margin-left:auto;font-weight:600;color:var(--muted);font-size:.72rem}
+h3{font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin:16px 0 8px;font-weight:700}
+.hint{font-size:.78rem;color:var(--muted);margin:4px 0 0}
+.g{display:grid;gap:10px 12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.full{grid-column:1/-1}
+label.l{display:block;font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin-bottom:4px}
+input,select,textarea{width:100%;background:var(--field);color:var(--text);border:1px solid var(--fb);border-radius:8px;padding:8px 10px;font:inherit;font-size:.92rem;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}
+button{border:0;border-radius:8px;padding:9px 14px;font:inherit;font-weight:700;font-size:.88rem;cursor:pointer;background:var(--acc);color:#05230f}
+button:hover{background:var(--acc2)}
+button.s{background:#223046;color:var(--text)}button.s:hover{background:#2b3b55}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}
+.sw{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:.9rem;user-select:none}
+.sw input{display:none}
+.sw i{flex:none;width:38px;height:22px;border-radius:11px;background:#2a364a;position:relative;transition:.15s}
+.sw i:after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#c9d3e0;transition:.15s}
+.sw input:checked+i{background:var(--acc)}
+.sw input:checked+i:after{left:19px;background:#fff}
+.m{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+@media(max-width:560px){.m{grid-template-columns:repeat(2,1fr)}}
+.m>div{background:var(--card2);border:1px solid var(--line);border-left:3px solid var(--line);border-radius:8px;padding:8px 10px;min-width:0}
+.m>div.ok{border-left-color:var(--acc)}.m>div.bad{border-left-color:var(--bad)}.m>div.warn{border-left-color:var(--warn)}
+.m span{display:block;font-size:.66rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
+.m b{display:block;font-size:1.1rem;margin:1px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.m em{display:block;font-style:normal;font-size:.74rem;color:var(--muted)}
+.cl>h2{cursor:pointer;margin:0;user-select:none;width:100%}
+.cl>h2:after{content:"";flex:none;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 3px 4px 4px}
+.cl.open>h2:after{transform:rotate(-135deg);margin-bottom:-2px}
+.cl>.body{display:none;margin-top:12px}.cl.open>.body{display:block}
+.cl{padding:12px 16px}
+.sh{display:flex;align-items:center;gap:6px;margin:18px 2px 8px}
+.sh span{flex:1;font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:700}
+.sh button{padding:4px 10px;font-size:.74rem;background:none;color:var(--muted);border:1px solid var(--line)}
+.chn{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--card2)}
+.note{font-size:.82rem;padding:8px 10px;border-radius:8px;background:#2c2614;color:var(--warn);margin-bottom:10px}
+.upd{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;border:1px solid var(--acc);background:#17291f;border-radius:8px;margin-bottom:10px;font-size:.88rem}
+.upd.bad{border-color:var(--bad);background:#2a1519}
+#bar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#101823;border-top:1px solid var(--line);padding:10px 14px;display:none}
+#bar.show{display:block}
+#bar .in{max-width:860px;margin:0 auto;display:flex;gap:8px;align-items:center}
+#bar span{flex:1;font-size:.85rem;color:var(--warn);font-weight:600}
+#toast{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);background:#223046;color:var(--text);padding:9px 14px;border-radius:8px;font-size:.85rem;display:none;z-index:7;max-width:90vw}
+.bd{font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:999px;background:#223046;color:var(--muted);text-transform:uppercase}
+.bd.ok{background:#17291f;color:var(--acc)}.bd.bad{background:#2a1519;color:var(--bad)}.bd.warn{background:#2c2614;color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:.8rem}th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left}
+th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
+</style></head><body><div class=wrap>
+<header>
+<div class=ht><h1>MeshRelay Feeder</h1><small><span id=hver></span></small></div>
+<a href=/logout class=pill style="text-decoration:none;color:inherit">Logout</a>
+<span class=pill><span id=hdot class=dot></span><span id=hstate>…</span></span>
+</header>
+
+<section class=card>
+<h2>Overview <small id=up></small></h2>
+<div id=updBanner class="upd hide"></div>
+<div class=m id=met></div>
+<h3>Channels</h3>
+<div id=chTable></div>
+<h3>MeshRelay sessions</h3>
+<div id=ssTable></div>
+<p class=hint>Tone open means CTCSS/DCS matched. PCM means rtl_airband is delivering samples. Sessions are MRS1 logins to each MeshRelayServer.</p>
+</section>
+
+<div class=sh><span>Settings</span>
+<button type=button onclick=allCards(1)>Expand all</button>
+<button type=button onclick=allCards(0)>Collapse all</button></div>
+
+<section class="card cl open" id=c_ch>
+<h2 onclick=toggle(this)><span>Channels</span><small id=s_ch></small></h2>
+<div class=body>
+<p class=hint>Group nearby NFM channels under one RTL-SDR center frequency. Channels outside that span need a second dongle (or Airspy).</p>
+<div id=chEditors></div>
+</div></section>
+
+<section class="card cl open" id=c_srv>
+<h2 onclick=toggle(this)><span>MeshRelay servers</span><small id=s_srv></small></h2>
+<div class=body>
+<p class=hint>Passwords are write-only — leave blank to keep the current value. Zello inject is optional (mesh channels 150–199).</p>
+<div id=srvEditors></div>
+<div class=row><button type=button class=s onclick=addServer()>Add server</button></div>
+</div></section>
+
+<section class="card cl" id=c_sdr>
+<h2 onclick=toggle(this)><span>SDR</span><small id=s_sdr></small></h2>
+<div class=body>
+<div class=g>
+<div><label class=l>Mode</label><select id=sdr_mode><option value=rtl>RTL-SDR</option><option value=airspy>Airspy</option></select></div>
+<div><label class=l>Primary center MHz</label><input id=sdr_pri type=number step=0.001></div>
+<div><label class=l>Secondary center MHz</label><input id=sdr_sec type=number step=0.001></div>
+<div><label class=l>Gain</label><input id=sdr_gain type=number step=0.1></div>
+</div>
+<pre id=sdrList class=hint style="margin-top:10px;white-space:pre-wrap"></pre>
+</div></section>
+
+<section class="card cl" id=c_sys>
+<h2 onclick=toggle(this)><span>System</span><small id=s_sys></small></h2>
+<div class=body>
+<div class=g>
+<div><label class=l>Console password</label><input id=con_pw type=password placeholder="leave blank to keep"></div>
+<div><label class=l>Listen address</label><input id=listen></div>
+<div><label class=l>Opus Hz</label><select id=opus_hz><option>16000</option><option>32000</option></select></div>
+<div><label class=l>Pre-roll ms</label><input id=preroll type=number></div>
+<div><label class=l>Hang ms</label><input id=hang type=number></div>
+</div>
+<div class=m id=sysMet style="margin-top:12px"></div>
+<div class=row>
+<button type=button class=s onclick=checkUpdate()>Check for updates</button>
+<button type=button class=s onclick=installUpdate()>Install update</button>
+<button type=button class=s onclick=restart()>Restart services</button>
+</div>
+<p class=hint id=updMsg></p>
+</div></section>
+
+<div id=bar><div class=in><span>Unsaved changes</span>
+<button type=button class=s onclick=reloadCfg()>Discard</button>
+<button type=button onclick=saveCfg()>Save &amp; apply</button></div></div>
+<div id=toast></div>
+</div>
+<script>
+let cfg=null, dirty=false, statusTimer=null;
+const $=id=>document.getElementById(id);
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',3500)}
+function markDirty(){dirty=true;$('bar').classList.add('show')}
+function clearDirty(){dirty=false;$('bar').classList.remove('show')}
+function toggle(h){h.parentElement.classList.toggle('open')}
+function allCards(open){document.querySelectorAll('.cl').forEach(c=>c.classList.toggle('open',!!open))}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function num(v){const n=Number(v);return Number.isFinite(n)?n:0}
+function fmtTime(t){if(!t||t.startsWith('0001'))return '—';const d=new Date(t);return isNaN(d)? '—':d.toLocaleTimeString()}
+
+async function api(path,opts){
+  const r=await fetch(path,opts);
+  if(r.status===401){location.href='/';throw new Error('auth')}
+  const t=await r.text();
+  let j; try{j=JSON.parse(t)}catch{j={message:t}}
+  if(!r.ok) throw new Error(j.message||t||r.statusText);
+  return j;
+}
+
+function renderOverview(st, sys){
+  const open= (st.channels||[]).filter(c=>c.tone_open).length;
+  const online=(st.sessions||[]).filter(s=>s.online).length;
+  const totalS=(st.sessions||[]).length;
+  const sdr=(sys.sdr_devices||[]).length;
+  $('met').innerHTML=
+    tile(sdr?'ok':'bad','SDR',sdr?sdr+' USB':'none',sys.sdr_devices?.[0]||'plug in RTL-SDR')+
+    tile(open?'ok':'','Tone open',open+' / '+(st.channels||[]).length,'active channels')+
+    tile(online===totalS&&totalS?'ok':(online?'warn':'bad'),'Sessions',online+' / '+totalS,'MeshRelay logins');
+  $('chTable').innerHTML='<table><thead><tr><th>Channel</th><th>State</th><th>Tone</th><th>PCM</th><th>Frames</th></tr></thead><tbody>'+
+    (st.channels||[]).map(c=>{
+      let state='idle', cls='';
+      if(c.needs_second_dongle && !c.enabled){state='needs 2nd dongle';cls='warn'}
+      else if(!c.enabled){state='disabled';cls=''}
+      else if(c.tone_open){state='open';cls='ok'}
+      else if(c.last_pcm_at && !c.last_pcm_at.startsWith('0001')){state='listening';cls='ok'}
+      else {state='waiting PCM';cls='warn'}
+      return '<tr><td>'+esc(c.name)+'</td><td><span class="bd '+cls+'">'+state+'</span></td><td>'+(c.tone_open?'open':'closed')+
+        '</td><td>'+fmtTime(c.last_pcm_at)+'</td><td>'+c.frames_sent+'</td></tr>';
+    }).join('')+'</tbody></table>';
+  $('ssTable').innerHTML='<table><thead><tr><th>Label</th><th>Server</th><th>Channel</th><th>Kind</th><th>Online</th></tr></thead><tbody>'+
+    ((st.sessions||[]).length?(st.sessions||[]).map(s=>'<tr><td>'+esc(s.label)+'</td><td>'+esc(s.server)+'</td><td>'+esc(s.channel_id)+
+      '</td><td>'+esc(s.kind)+'</td><td><span class="bd '+(s.online?'ok':'bad')+'">'+(s.online?'up':'down')+'</span></td></tr>').join(''):
+      '<tr><td colspan=5 class=hint>No MeshRelay sessions yet — add a server with host and gateway accounts.</td></tr>')+
+    '</tbody></table>';
+  const anyOnline=online>0, anyPCM=(st.channels||[]).some(c=>c.last_pcm_at && !c.last_pcm_at.startsWith('0001'));
+  $('hdot').className='dot '+(anyOnline||anyPCM?'ok':(sdr?'warn':'bad'));
+  $('hstate').textContent=anyOnline?'linked':(anyPCM?'receiving':(sdr?'ready':'no SDR'));
+  $('up').textContent='started '+fmtTime(st.started_at);
+}
+
+function tile(cls,label,val,sub){return '<div class="'+cls+'"><span>'+label+'</span><b>'+esc(val)+'</b><em>'+esc(sub)+'</em></div>'}
+
+function renderEditors(){
+  if(!cfg) return;
+  $('listen').value=cfg.status_listen||'';
+  $('opus_hz').value=cfg.opus_hz||16000;
+  $('preroll').value=cfg.preroll_ms||250;
+  $('hang').value=cfg.hang_ms||1000;
+  $('con_pw').placeholder=cfg.console_password_set?'set — leave blank to keep':'set a console password';
+  const sdr=cfg.sdr||{};
+  $('sdr_mode').value=sdr.mode||'rtl';
+  $('sdr_pri').value=sdr.primary_center_mhz||154.0;
+  $('sdr_sec').value=sdr.secondary_center_mhz||151.0;
+  $('sdr_gain').value=sdr.gain||32.8;
+  $('chEditors').innerHTML=(cfg.channels||[]).map((c,i)=>channelCard(c,i)).join('');
+  $('srvEditors').innerHTML=(cfg.servers||[]).map((s,i)=>serverCard(s,i)).join('')||'<p class=hint>No servers yet.</p>';
+  $('s_ch').textContent=(cfg.channels||[]).filter(c=>c.enabled).length+' enabled';
+  $('s_srv').textContent=(cfg.servers||[]).filter(s=>s.host).length+' connected configs';
+  document.querySelectorAll('input,select,textarea').forEach(el=>{
+    if(el.dataset.bound) return;
+    el.dataset.bound='1';
+    el.addEventListener('input',markDirty);
+    el.addEventListener('change',markDirty);
+  });
+}
+
+function channelCard(c,i){
+  return '<div class=chn data-i="'+i+'">'+
+    '<div class=g>'+
+    '<div class=full><label class=l>Name</label><input data-f=name value="'+esc(c.name)+'"></div>'+
+    '<div><label class=l>ID</label><input data-f=id value="'+esc(c.id)+'" readonly></div>'+
+    '<div><label class=l>MHz</label><input data-f=frequency_mhz type=number step=0.0001 value="'+(c.frequency_mhz??'')+'"></div>'+
+    '<div><label class=l>Tone</label><select data-f=tone_type><option value=ctcss '+(c.tone_type==='ctcss'?'selected':'')+'>CTCSS</option>'+
+    '<option value=dcs '+(c.tone_type==='dcs'?'selected':'')+'>DCS</option><option value=none '+(c.tone_type==='none'?'selected':'')+'>None</option></select></div>'+
+    '<div><label class=l>Tone Hz</label><input data-f=tone_hz type=number step=0.1 value="'+(c.tone_hz??'')+'"></div>'+
+    '<div><label class=l>DCS code</label><input data-f=dcs_code value="'+esc(c.dcs_code||'')+'"></div>'+
+    '<div><label class=l>PCM listen</label><input data-f=pcm_listen value="'+esc(c.pcm_listen||'')+'"></div>'+
+    '<div><label class=l>Device index</label><input data-f=device_index type=number value="'+(c.device_index||0)+'"></div>'+
+    '<div><label class=l>Lat</label><input data-f=lat type=number step=0.0000001 value="'+(c.lat??'')+'"></div>'+
+    '<div><label class=l>Lon</label><input data-f=lon type=number step=0.0000001 value="'+(c.lon??'')+'"></div>'+
+    '<div class=full><label class=l>Address</label><input data-f=address value="'+esc(c.address||'')+'"></div>'+
+    '</div>'+
+    '<div class=row>'+
+    '<label class=sw><input type=checkbox data-f=enabled '+(c.enabled?'checked':'')+'><i></i>Enabled</label>'+
+    '<label class=sw><input type=checkbox data-f=needs_second_dongle '+(c.needs_second_dongle?'checked':'')+'><i></i>Needs 2nd dongle</label>'+
+    (c.needs_second_dongle&&!c.enabled?'<span class="bd warn">waiting on 2nd SDR</span>':'')+
+    '</div></div>';
+}
+
+function serverCard(s,i){
+  const feeds=(s.feeds||[]).map((f,j)=>feedRow(i,j,f)).join('');
+  return '<div class=chn data-si="'+i+'">'+
+    '<div class=g>'+
+    '<div><label class=l>ID</label><input data-sf=id value="'+esc(s.id)+'"></div>'+
+    '<div><label class=l>Host</label><input data-sf=host value="'+esc(s.host||'')+'" placeholder=meshrelay.example.net></div>'+
+    '<div><label class=l>UDP port</label><input data-sf=port type=number value="'+(s.port||5000)+'"></div>'+
+    '<div><label class=l>Agency ID</label><input data-sf=agency value="'+esc(s.agency||'')+'"></div>'+
+    '<div class=full><label class=l>Pinned SPK (optional)</label><input data-sf=spk value="'+esc(s.spk||'')+'"></div>'+
+    '</div><h3>Feeds</h3>'+feeds+
+    '<div class=row><button type=button class=s onclick="addFeed('+i+')">Add feed</button>'+
+    '<button type=button class=s onclick="removeServer('+i+')">Remove server</button></div></div>';
+}
+
+function feedRow(si,fi,f){
+  const opts=(cfg.channels||[]).map(c=>'<option value="'+esc(c.id)+'" '+(c.id===f.channel_id?'selected':'')+'>'+esc(c.name)+'</option>').join('');
+  return '<div class=chn data-fi="'+fi+'" style="background:var(--field)">'+
+    '<div class=g>'+
+    '<div><label class=l>Channel</label><select data-ff=channel_id>'+opts+'</select></div>'+
+    '<div><label class=l>LMR username</label><input data-ff=lmr_username value="'+esc(f.lmr_username||'')+'"></div>'+
+    '<div><label class=l>LMR password</label><input data-ff=lmr_password type=password placeholder="unchanged if blank"></div>'+
+    '<div><label class=l>Zello inject user</label><input data-ff=zello_username value="'+esc(f.zello_username||'')+'"></div>'+
+    '<div><label class=l>Zello password</label><input data-ff=zello_password type=password placeholder="unchanged if blank"></div>'+
+    '<div><label class=l>Zello mesh ch</label><input data-ff=zello_mesh_channel type=number value="'+(f.zello_mesh_channel||'')+'" placeholder="150-199"></div>'+
+    '</div></div>';
+}
+
+function readEditors(){
+  const out=JSON.parse(JSON.stringify(cfg));
+  out.status_listen=$('listen').value.trim();
+  out.opus_hz=num($('opus_hz').value);
+  out.preroll_ms=num($('preroll').value);
+  out.hang_ms=num($('hang').value);
+  const pw=$('con_pw').value;
+  if(pw) out.console_password=pw; else delete out.console_password;
+  out.sdr={mode:$('sdr_mode').value, primary_center_mhz:num($('sdr_pri').value),
+    secondary_center_mhz:num($('sdr_sec').value), gain:num($('sdr_gain').value)};
+  out.channels=[...document.querySelectorAll('#chEditors .chn')].map(card=>{
+    const get=f=>{const el=card.querySelector('[data-f="'+f+'"]'); if(!el) return null;
+      if(el.type==='checkbox') return el.checked; return el.value};
+    const lat=get('lat'), lon=get('lon');
+    return {
+      id:get('id'), name:get('name'), frequency_mhz:num(get('frequency_mhz')), mode:'NFM',
+      tone_type:get('tone_type'), tone_hz:num(get('tone_hz')), dcs_code:get('dcs_code'),
+      pcm_listen:get('pcm_listen'), pcm_rate:16000, device_index:num(get('device_index')),
+      enabled:!!get('enabled'), needs_second_dongle:!!get('needs_second_dongle'),
+      lat: lat===''||lat==null? null: num(lat),
+      lon: lon===''||lon==null? null: num(lon),
+      address:get('address')||''
+    };
+  });
+  out.servers=[...document.querySelectorAll('#srvEditors .chn[data-si]')].map(card=>{
+    const get=f=>{const el=card.querySelector(':scope > .g [data-sf="'+f+'"]'); return el?el.value:''};
+    const feeds=[...card.querySelectorAll('.chn[data-fi]')].map(fr=>{
+      const gf=f=>{const el=fr.querySelector('[data-ff="'+f+'"]'); return el?el.value:''};
+      const zch=gf('zello_mesh_channel');
+      return {
+        channel_id:gf('channel_id'), lmr_username:gf('lmr_username'), lmr_password:gf('lmr_password'),
+        zello_username:gf('zello_username'), zello_password:gf('zello_password'),
+        zello_mesh_channel: zch?num(zch):0
+      };
+    });
+    return {id:get('id'), host:get('host'), port:num(get('port'))||5000, agency:get('agency'), spk:get('spk'), feeds};
+  });
+  return out;
+}
+
+function addServer(){
+  cfg.servers=cfg.servers||[];
+  cfg.servers.push({id:'server'+(cfg.servers.length+1), host:'', port:5000, agency:'', feeds:[]});
+  markDirty(); renderEditors();
+}
+function removeServer(i){cfg.servers.splice(i,1); markDirty(); renderEditors()}
+function addFeed(si){
+  const ch=(cfg.channels||[])[0];
+  cfg.servers[si].feeds=cfg.servers[si].feeds||[];
+  cfg.servers[si].feeds.push({channel_id:ch?ch.id:'', lmr_username:'', lmr_password:''});
+  markDirty(); renderEditors();
+}
+
+async function reloadCfg(){
+  cfg=await api('/api/config');
+  clearDirty(); renderEditors();
+}
+async function saveCfg(){
+  try{
+    const body=readEditors();
+    const j=await api('/api/config',{method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    toast(j.message||'saved'); clearDirty();
+    setTimeout(reloadAll, 2000);
+  }catch(e){toast(String(e.message||e))}
+}
+async function refreshStatus(){
+  try{
+    const [st,sys]=await Promise.all([api('/api/status'), api('/api/system')]);
+    $('hver').textContent=sys.version||'dev';
+    renderOverview(st,sys);
+    $('sdrList').textContent=(sys.sdr_devices||[]).join('\n')||'No RTL/Airspy seen in lsusb';
+    $('sysMet').innerHTML=
+      tile('','Host',sys.hostname||'—',sys.os+'/'+sys.arch)+
+      tile(sys.temp_c?'':'','Temp',sys.temp_c?sys.temp_c.toFixed(1)+' °C':'—','CPU')+
+      tile('','Disk',sys.disk_free_gb?sys.disk_free_gb.toFixed(1)+' GB free':'—',
+        sys.disk_total_gb?sys.disk_total_gb.toFixed(1)+' GB total':'');
+    $('s_sys').textContent=sys.version||'';
+    $('s_sdr').textContent=(sys.sdr_devices||[]).length+' device(s)';
+    if(sys.update_available){
+      $('updBanner').className='upd';
+      $('updBanner').textContent='Update available: '+sys.local_rev+' → '+sys.remote_rev;
+      $('updBanner').classList.remove('hide');
+    } else $('updBanner').classList.add('hide');
+  }catch(e){}
+}
+async function checkUpdate(){try{const j=await api('/api/update/check',{method:'POST'});$('updMsg').textContent=j.message;toast(j.message)}catch(e){toast(String(e.message||e))}}
+async function installUpdate(){try{const j=await api('/api/update/install',{method:'POST'});$('updMsg').textContent=j.message;toast(j.message)}catch(e){toast(String(e.message||e))}}
+async function restart(){try{const j=await api('/api/restart',{method:'POST'});toast(j.message)}catch(e){toast(String(e.message||e))}}
+async function reloadAll(){await reloadCfg(); await refreshStatus()}
+reloadAll(); statusTimer=setInterval(refreshStatus, 2000);
+</script></body></html>`

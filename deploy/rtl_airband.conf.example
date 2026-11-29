@@ -1,0 +1,38 @@
+# Example rtl_airband config (placeholder frequencies only).
+# Prefer Airspy Mini for wider span. Two RTL-SDR dongles is a common fallback.
+#
+# Each channel outputs float32 LE mono PCM (udp_stream) or 16-bit LE (udpstream)
+# to MeshRelayFeeder on localhost. Match pcm_listen ports in config.json.
+# Install: https://github.com/rtl-airband/RTLSDR-Airband
+#
+# Replace centerfreq / freq values with your own channel plan.
+
+devices:
+({
+  type = "rtlsdr";
+  index = 0;
+  gain = 32.8;
+  centerfreq = 154.0e6;
+  sample_rate = 2.4e6;
+  channels:
+  (
+    {
+      freq = 154.000e6;
+      modulation = "nfm";
+      outputs: ( { type = "udp_stream"; destination = "127.0.0.1"; port = 9101; sample_rate = 16000; } );
+    },
+    {
+      freq = 154.500e6;
+      modulation = "nfm";
+      outputs: ( { type = "udp_stream"; destination = "127.0.0.1"; port = 9102; sample_rate = 16000; } );
+    },
+    {
+      freq = 153.500e6;
+      modulation = "nfm";
+      outputs: ( { type = "udp_stream"; destination = "127.0.0.1"; port = 9103; sample_rate = 16000; } );
+    }
+  );
+});
+
+# Optional second dongle for channels outside the first span:
+# devices: ({ type = "rtlsdr"; index = 1; centerfreq = 151.0e6; ... port = 9104; });

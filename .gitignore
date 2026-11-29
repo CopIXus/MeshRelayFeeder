@@ -1,0 +1,21 @@
+/meshrelay-feeder
+/meshrelay-feeder.exe
+/config.json
+/secrets/
+*.wav
+.idea/
+.vscode/
+_*.json
+_*.md
+_*.txt
+_*.go.txt
+*.test
+*.exe
+
+# Local ops helpers (may contain site hosts / credentials)
+deploy/*.py
+deploy/.env
+.env
+*.pem
+*.p12
+*.key

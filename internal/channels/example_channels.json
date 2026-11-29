@@ -1,0 +1,67 @@
+{
+  "title": "Example conventional NFM channels — placeholders only",
+  "notes": [
+    "Receive-only. Replace frequency_mhz / tones with your licensed or publicly documented channels.",
+    "Do not commit real site frequencies, callsigns, or credentials to a public repository.",
+    "TAK map pins are configured on MeshRelayServer LMR bridges (Show in ATAK), not by this feeder.",
+    "One RTL-SDR can cover several nearby channels when the dongle center frequency spans them; wide splits may need a second dongle."
+  ],
+  "channels": [
+    {
+      "id": "dispatch",
+      "name": "Agency Dispatch",
+      "frequency_mhz": 154.000,
+      "tone_type": "ctcss",
+      "tone_hz": 100.0,
+      "needs_second_dongle": false,
+      "tak_pin": {
+        "callsign": "Agency Dispatch",
+        "address": "",
+        "lat": 0,
+        "lon": 0
+      }
+    },
+    {
+      "id": "fire",
+      "name": "Agency Fire",
+      "frequency_mhz": 154.500,
+      "tone_type": "ctcss",
+      "tone_hz": 100.0,
+      "needs_second_dongle": false,
+      "tak_pin": {
+        "callsign": "Agency Fire",
+        "address": "",
+        "lat": 0,
+        "lon": 0
+      }
+    },
+    {
+      "id": "ops",
+      "name": "Agency Ops",
+      "frequency_mhz": 153.500,
+      "tone_type": "ctcss",
+      "tone_hz": 146.2,
+      "needs_second_dongle": false,
+      "tak_pin": {
+        "callsign": "Agency Ops",
+        "address": "",
+        "lat": 0,
+        "lon": 0
+      }
+    },
+    {
+      "id": "rescue",
+      "name": "Agency Rescue",
+      "frequency_mhz": 151.000,
+      "tone_type": "dcs",
+      "dcs_code": "023",
+      "needs_second_dongle": true,
+      "tak_pin": {
+        "callsign": "Agency Rescue",
+        "address": "",
+        "lat": 0,
+        "lon": 0
+      }
+    }
+  ]
+}

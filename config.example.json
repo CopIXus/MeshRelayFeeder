@@ -1,0 +1,89 @@
+{
+  "status_listen": "0.0.0.0:8820",
+  "console_password": "CHANGE_ME",
+  "opus_hz": 16000,
+  "preroll_ms": 250,
+  "hang_ms": 1000,
+  "sdr": {
+    "mode": "rtl",
+    "primary_center_mhz": 154.0,
+    "secondary_center_mhz": 151.0,
+    "gain": 32.8
+  },
+  "channels": [
+    {
+      "id": "dispatch",
+      "name": "Agency Dispatch",
+      "frequency_mhz": 154.000,
+      "mode": "NFM",
+      "tone_type": "ctcss",
+      "tone_hz": 100.0,
+      "pcm_listen": "127.0.0.1:9101",
+      "pcm_rate": 16000,
+      "enabled": true,
+      "device_index": 0,
+      "lat": 0,
+      "lon": 0,
+      "address": ""
+    },
+    {
+      "id": "fire",
+      "name": "Agency Fire",
+      "frequency_mhz": 154.500,
+      "mode": "NFM",
+      "tone_type": "ctcss",
+      "tone_hz": 100.0,
+      "pcm_listen": "127.0.0.1:9102",
+      "pcm_rate": 16000,
+      "enabled": true,
+      "device_index": 0,
+      "lat": 0,
+      "lon": 0,
+      "address": ""
+    },
+    {
+      "id": "ops",
+      "name": "Agency Ops",
+      "frequency_mhz": 153.500,
+      "mode": "NFM",
+      "tone_type": "ctcss",
+      "tone_hz": 146.2,
+      "pcm_listen": "127.0.0.1:9103",
+      "pcm_rate": 16000,
+      "enabled": true,
+      "device_index": 0,
+      "lat": 0,
+      "lon": 0,
+      "address": ""
+    },
+    {
+      "id": "rescue",
+      "name": "Agency Rescue",
+      "frequency_mhz": 151.000,
+      "mode": "NFM",
+      "tone_type": "dcs",
+      "dcs_code": "023",
+      "pcm_listen": "127.0.0.1:9104",
+      "pcm_rate": 16000,
+      "enabled": false,
+      "device_index": 1,
+      "needs_second_dongle": true,
+      "lat": 0,
+      "lon": 0,
+      "address": ""
+    }
+  ],
+  "servers": [
+    {
+      "id": "primary",
+      "host": "meshrelay.example.org",
+      "port": 5000,
+      "agency": "your-agency-id",
+      "feeds": [
+        { "channel_id": "dispatch", "lmr_username": "feeder-dispatch", "lmr_password": "CHANGE_ME" },
+        { "channel_id": "fire", "lmr_username": "feeder-fire", "lmr_password": "CHANGE_ME" },
+        { "channel_id": "ops", "lmr_username": "feeder-ops", "lmr_password": "CHANGE_ME" }
+      ]
+    }
+  ]
+}

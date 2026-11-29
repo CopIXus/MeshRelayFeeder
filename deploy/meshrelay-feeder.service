@@ -1,0 +1,16 @@
+[Unit]
+Description=MeshRelayServerFeeder (SDR audio to MeshRelayServer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/meshrelay-feeder
+ExecStart=/opt/meshrelay-feeder/meshrelay-feeder -config /etc/meshrelay-feeder/config.json -install-dir /opt/meshrelay-feeder -rtl-airband-conf /etc/rtl_airband/rtl_airband.conf
+Restart=on-failure
+RestartSec=3
+Environment=CGO_ENABLED=1
+
+[Install]
+WantedBy=multi-user.target
