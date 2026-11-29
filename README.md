@@ -131,7 +131,8 @@ Without `-tags libopus`, the binary still speaks MRS1 but Opus frames are silenc
 
 ## Configure
 
-1. Edit `/etc/meshrelay-feeder/config.json` **or** use the console cards: Channels, MeshRelay servers, SDR, System.  
+1. Edit `/etc/meshrelay-feeder/config.json` **or** use the console cards: Customization, Channels, MeshRelay servers, SDR, System.  
+   The header name and one logo per channel are set under Customization (logos stay on the device, next to the config). CPU temperature is shown in °F with an in-range / warm / high badge. Supply voltage and current, when the board can measure them, are compared with `power_min_volts` (default 4.80) and `power_min_amps` (default 2.50); an undervoltage flag warns even when a current meter is absent.  
 2. Set each feed’s `lmr_username` / `lmr_password` to match LMR bridges on MeshRelayServer.  
 3. Set `agency` to the MeshRelay agency ID.  
 4. Save — the console rewrites rtl_airband config and restarts services.  

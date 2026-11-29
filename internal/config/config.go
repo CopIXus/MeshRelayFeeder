@@ -19,6 +19,11 @@ type Config struct {
 	SDR             SDRConfig `json:"sdr"`
 	InjectWAV       string    `json:"inject_wav,omitempty"`
 	InjectChannel   string    `json:"inject_channel,omitempty"`
+	// UITitle is the name shown in the console header. Empty uses "MeshRelay Feeder".
+	UITitle string `json:"ui_title,omitempty"`
+	// PowerMinVolts / PowerMinAmps are supply floors. 0 uses 4.80 V and 2.50 A.
+	PowerMinVolts float64 `json:"power_min_volts,omitempty"`
+	PowerMinAmps  float64 `json:"power_min_amps,omitempty"`
 }
 
 // SDRConfig describes how rtl_airband should be generated.
@@ -138,6 +143,12 @@ func (c *Config) applyDefaults() {
 	if c.SDR.Gain == 0 {
 		c.SDR.Gain = 32.8
 	}
+	if c.PowerMinVolts == 0 {
+		c.PowerMinVolts = 4.80
+	}
+	if c.PowerMinAmps == 0 {
+		c.PowerMinAmps = 2.50
+	}
 	for i := range c.Channels {
 		ch := &c.Channels[i]
 		if ch.PCMRate == 0 {
@@ -212,6 +223,12 @@ func (c *Config) validate() error {
 				return fmt.Errorf("server %s feed %s: lmr username and password must both be set", s.ID, f.ChannelID)
 			}
 		}
+	}
+	if c.PowerMinVolts < 3 || c.PowerMinVolts > 6 {
+		return fmt.Errorf("power_min_volts must be between 3 and 6")
+	}
+	if c.PowerMinAmps < 0.2 || c.PowerMinAmps > 10 {
+		return fmt.Errorf("power_min_amps must be between 0.2 and 10")
 	}
 	return nil
 }

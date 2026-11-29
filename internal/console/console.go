@@ -61,6 +61,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/update/check", s.auth(s.handleUpdateCheck))
 	mux.HandleFunc("/api/update/install", s.auth(s.handleUpdateInstall))
 	mux.HandleFunc("/api/restart", s.auth(s.handleRestart))
+	mux.HandleFunc("/api/logos", s.auth(s.handleLogos))
+	mux.HandleFunc("/api/logo", s.auth(s.handleLogo))
 	return mux
 }
 
@@ -191,7 +193,8 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, collectSysInfo(s.opts.InstallDir))
+	cfg := s.opts.Feeder.Config()
+	writeJSON(w, annotatePower(collectSysInfo(s.opts.InstallDir), cfg.PowerMinVolts, cfg.PowerMinAmps))
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -21,6 +22,16 @@ type SysInfo struct {
 	GoVersion  string  `json:"go_version"`
 	UptimeSec  int64   `json:"uptime_sec,omitempty"`
 	TempC      float64 `json:"temp_c,omitempty"`
+	TempF      float64 `json:"temp_f,omitempty"`
+	TempStatus string  `json:"temp_status,omitempty"`
+	Volts      float64 `json:"volts,omitempty"`
+	Amps       float64 `json:"amps,omitempty"`
+	VoltsKnown bool    `json:"volts_known"`
+	AmpsKnown  bool    `json:"amps_known"`
+	UnderVoltage         bool   `json:"under_voltage"`
+	UnderVoltageOccurred bool   `json:"under_voltage_occurred"`
+	PowerStatus          string `json:"power_status,omitempty"`
+	PowerDetail          string `json:"power_detail,omitempty"`
 	DiskFreeGB float64 `json:"disk_free_gb,omitempty"`
 	DiskTotalGB float64 `json:"disk_total_gb,omitempty"`
 	SDRDevices []string `json:"sdr_devices"`
@@ -41,6 +52,7 @@ func collectSysInfo(installDir string) SysInfo {
 		Version:   versionString(installDir),
 	}
 	info.TempC = readTempC()
+	info.TempF, info.TempStatus = classifyTempC(info.TempC)
 	info.DiskFreeGB, info.DiskTotalGB = diskGB("/")
 	info.SDRDevices = listUSBSDR()
 	info.HasRemote, info.RemoteURL, info.LocalRev, info.RemoteRev, info.UpdateAvail = gitState(installDir)
@@ -144,6 +156,97 @@ func checkUpdate(dir string) updateResult {
 		return updateResult{OK: true, Message: fmt.Sprintf("up to date (%s) · %s", local, url)}
 	}
 	return updateResult{OK: true, Message: fmt.Sprintf("update available: local %s → remote %s", local, remote)}
+}
+
+// classifyTempC maps a SoC temperature to Fahrenheit and a range label.
+// Raspberry Pi firmware begins throttling at 80°C. Below 70°C is the normal range.
+func classifyTempC(c float64) (f float64, status string) {
+	if c <= 0 {
+		return 0, "unknown"
+	}
+	f = c*9.0/5.0 + 32
+	switch {
+	case c >= 80:
+		return f, "hot"
+	case c >= 70:
+		return f, "warm"
+	default:
+		return f, "normal"
+	}
+}
+
+// classifyPower reports whether the supply is inside the configured floors.
+// readable is true when the under-voltage flag was actually read.
+func classifyPower(volts float64, voltsKnown bool, amps float64, ampsKnown bool, underNow, underPast, readable bool, minV, minA float64) (status, detail string) {
+	if !readable && !voltsKnown && !ampsKnown {
+		return "unknown", "no supply telemetry on this board"
+	}
+	var reasons []string
+	low := false
+	if underNow {
+		low = true
+		reasons = append(reasons, "undervoltage now")
+	}
+	if voltsKnown && volts < minV {
+		low = true
+		reasons = append(reasons, fmt.Sprintf("%.2f V is below %.2f V", volts, minV))
+	}
+	if ampsKnown && amps < minA {
+		low = true
+		reasons = append(reasons, fmt.Sprintf("%.2f A is below %.2f A", amps, minA))
+	}
+	if low {
+		reasons = append(reasons, "a second SDR often fails to start when the 5 V rail sags — use the Pi's rated supply or a powered USB hub")
+		return "low", strings.Join(reasons, "; ")
+	}
+	if underPast {
+		return "warn", "undervoltage occurred since boot"
+	}
+	return "ok", ""
+}
+
+var (
+	reVolt = regexp.MustCompile(`(?i)(EXT5V_V|5V_IN[A-Z0-9_]*)\b.*?=\s*([0-9]+(?:\.[0-9]+)?)\s*V`)
+	reAmp  = regexp.MustCompile(`(?i)(EXT5V_A|5V_IN[A-Z0-9_]*A|INPUT_A)\b.*?=\s*([0-9]+(?:\.[0-9]+)?)\s*A`)
+	reThr  = regexp.MustCompile(`(?i)throttled=(0x[0-9a-f]+)`)
+)
+
+func readSupply() (volts, amps float64, voltsKnown, ampsKnown, underNow, underPast, readable bool) {
+	if out, err := exec.Command("vcgencmd", "get_throttled").Output(); err == nil {
+		if m := reThr.FindStringSubmatch(string(out)); m != nil {
+			if v, err := strconv.ParseUint(m[1], 0, 32); err == nil {
+				readable = true
+				underNow = v&0x1 != 0
+				underPast = v&0x10000 != 0
+			}
+		}
+	}
+	out, err := exec.Command("vcgencmd", "pmic_read_adc").Output()
+	if err != nil {
+		return volts, amps, voltsKnown, ampsKnown, underNow, underPast, readable
+	}
+	text := string(out)
+	if m := reVolt.FindStringSubmatch(text); m != nil {
+		if v, err := strconv.ParseFloat(m[2], 64); err == nil && v > 0 {
+			volts, voltsKnown = v, true
+		}
+	}
+	if m := reAmp.FindStringSubmatch(text); m != nil {
+		if v, err := strconv.ParseFloat(m[2], 64); err == nil && v > 0 {
+			amps, ampsKnown = v, true
+		}
+	}
+	return volts, amps, voltsKnown, ampsKnown, underNow, underPast, readable
+}
+
+func annotatePower(info SysInfo, minV, minA float64) SysInfo {
+	v, a, vk, ak, uv, uvp, ok := readSupply()
+	info.Volts, info.Amps = v, a
+	info.VoltsKnown, info.AmpsKnown = vk, ak
+	info.UnderVoltage = uv
+	info.UnderVoltageOccurred = uvp
+	info.PowerStatus, info.PowerDetail = classifyPower(v, vk, a, ak, uv, uvp, ok, minV, minA)
+	return info
 }
 
 func installUpdate(dir string) updateResult {

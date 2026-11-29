@@ -32,6 +32,10 @@ header{position:sticky;top:0;z-index:5;background:rgba(11,16,23,.92);backdrop-fi
 border-bottom:1px solid var(--line);margin:0 -14px 14px;padding:10px 14px;display:flex;align-items:center;gap:10px}
 .ht{flex:1;min-width:0}.ht h1{font-size:1.2rem;margin:0;line-height:1.2}
 .ht small{display:block;font-size:.7rem;color:var(--muted);font-weight:600;letter-spacing:.05em;text-transform:uppercase}
+.blogs{display:flex;align-items:center;gap:6px;flex:none}
+.blogs img{height:34px;width:auto;max-width:72px;object-fit:contain;background:#fff;border-radius:6px;padding:2px}
+.lgrow{display:flex;gap:10px;align-items:center;margin-top:8px}
+.lgrow img{height:36px;width:36px;object-fit:contain;background:#fff;border-radius:6px}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--card2);font-size:.75rem;font-weight:700}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}.dot.ok{background:var(--acc)}.dot.bad{background:var(--bad)}.dot.warn{background:var(--warn)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px;scroll-margin-top:84px}
@@ -84,7 +88,8 @@ table{width:100%;border-collapse:collapse;font-size:.8rem}th,td{border-bottom:1p
 th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
 </style></head><body><div class=wrap>
 <header>
-<div class=ht><h1>MeshRelay Feeder</h1><small><span id=hver></span></small></div>
+<div id=brandLogos class=blogs></div>
+<div class=ht><h1 id=htitle>MeshRelay Feeder</h1><small><span id=hver></span></small></div>
 <a href=/logout class=pill style="text-decoration:none;color:inherit">Logout</a>
 <span class=pill><span id=hdot class=dot></span><span id=hstate>…</span></span>
 </header>
@@ -103,6 +108,13 @@ th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
 <div class=sh><span>Settings</span>
 <button type=button onclick=allCards(1)>Expand all</button>
 <button type=button onclick=allCards(0)>Collapse all</button></div>
+
+<section class="card cl" id=c_brand>
+<h2 onclick=toggle(this)><span>Customization</span><small id=s_brand></small></h2>
+<div class=body>
+<div><label class=l>Name</label><input id=ui_title maxlength=48 placeholder="MeshRelay Feeder"></div>
+<div id=logoEditors></div>
+</div></section>
 
 <section class="card cl open" id=c_ch>
 <h2 onclick=toggle(this)><span>Channels</span><small id=s_ch></small></h2>
@@ -140,8 +152,11 @@ th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
 <div><label class=l>Opus Hz</label><select id=opus_hz><option>16000</option><option>32000</option></select></div>
 <div><label class=l>Pre-roll ms</label><input id=preroll type=number></div>
 <div><label class=l>Hang ms</label><input id=hang type=number></div>
+<div><label class=l>Minimum supply volts</label><input id=min_volts type=number step=0.01></div>
+<div><label class=l>Minimum supply amps</label><input id=min_amps type=number step=0.1></div>
 </div>
 <div class=m id=sysMet style="margin-top:12px"></div>
+<p class=hint id=pwrMsg></p>
 <div class=row>
 <button type=button class=s onclick=checkUpdate()>Check for updates</button>
 <button type=button class=s onclick=installUpdate()>Install update</button>
@@ -215,6 +230,11 @@ function renderEditors(){
   $('opus_hz').value=cfg.opus_hz||16000;
   $('preroll').value=cfg.preroll_ms||250;
   $('hang').value=cfg.hang_ms||1000;
+  $('ui_title').value=cfg.ui_title||'';
+  $('min_volts').value=cfg.power_min_volts||4.8;
+  $('min_amps').value=cfg.power_min_amps||2.5;
+  $('htitle').textContent=(cfg.ui_title||'MeshRelay Feeder');
+  document.title=(cfg.ui_title||'MeshRelay Feeder');
   $('con_pw').placeholder=cfg.console_password_set?'set — leave blank to keep':'set a console password';
   const sdr=cfg.sdr||{};
   $('sdr_mode').value=sdr.mode||'rtl';
@@ -223,8 +243,12 @@ function renderEditors(){
   $('sdr_gain').value=sdr.gain||32.8;
   $('chEditors').innerHTML=(cfg.channels||[]).map((c,i)=>channelCard(c,i)).join('');
   $('srvEditors').innerHTML=(cfg.servers||[]).map((s,i)=>serverCard(s,i)).join('')||'<p class=hint>No servers yet.</p>';
+  const withLogo=(cfg.channels||[]).filter(c=>c._logo).length;
+  $('s_brand').textContent=(cfg.ui_title||'MeshRelay Feeder')+(withLogo?' · '+withLogo+' logo'+(withLogo===1?'':'s'):'');
+  $('logoEditors').innerHTML=(cfg.channels||[]).map(c=>logoRow(c)).join('')||'<p class=hint>Add a channel before attaching logos.</p>';
   $('s_ch').textContent=(cfg.channels||[]).filter(c=>c.enabled).length+' enabled';
   $('s_srv').textContent=(cfg.servers||[]).filter(s=>s.host).length+' connected configs';
+  refreshLogos();
   document.querySelectorAll('input,select,textarea').forEach(el=>{
     if(el.dataset.bound) return;
     el.dataset.bound='1';
@@ -233,6 +257,13 @@ function renderEditors(){
   });
 }
 
+function logoRow(c){
+  const img=c._logo?'<img alt="" src="/api/logo?channel='+encodeURIComponent(c.id)+'&v='+c._logo+'">':'<span class=bd>no logo</span>';
+  return '<div class=lgrow data-logo="'+esc(c.id)+'">'+img+
+    '<div style="flex:1"><label class=l>'+esc(c.name||c.id)+'</label>'+
+    '<input type=file accept="image/png,image/jpeg,image/gif,image/webp" data-logo-file="'+esc(c.id)+'"></div>'+
+    (c._logo?'<button type=button class=s data-logo-del="'+esc(c.id)+'">Remove</button>':'')+'</div>';
+}
 function channelCard(c,i){
   return '<div class=chn data-i="'+i+'">'+
     '<div class=g>'+
@@ -289,6 +320,9 @@ function readEditors(){
   out.opus_hz=num($('opus_hz').value);
   out.preroll_ms=num($('preroll').value);
   out.hang_ms=num($('hang').value);
+  out.ui_title=$('ui_title').value.trim();
+  out.power_min_volts=num($('min_volts').value)||4.8;
+  out.power_min_amps=num($('min_amps').value)||2.5;
   const pw=$('con_pw').value;
   if(pw) out.console_password=pw; else delete out.console_password;
   out.sdr={mode:$('sdr_mode').value, primary_center_mhz:num($('sdr_pri').value),
@@ -354,11 +388,23 @@ async function refreshStatus(){
     $('hver').textContent=sys.version||'dev';
     renderOverview(st,sys);
     $('sdrList').textContent=(sys.sdr_devices||[]).join('\n')||'No RTL/Airspy seen in lsusb';
+    const tCls=sys.temp_status==='hot'?'bad':(sys.temp_status==='warm'?'warn':(sys.temp_status==='normal'?'ok':''));
+    const tSub=sys.temp_status==='normal'?'in range':(sys.temp_status==='warm'?'warm':(sys.temp_status==='hot'?'above range':'CPU'));
+    const pCls=sys.power_status==='low'?'bad':(sys.power_status==='warn'?'warn':(sys.power_status==='ok'?'ok':''));
+    let pVal='—';
+    if(sys.volts_known&&sys.amps_known) pVal=sys.volts.toFixed(2)+' V · '+sys.amps.toFixed(2)+' A';
+    else if(sys.volts_known) pVal=sys.volts.toFixed(2)+' V';
+    else if(sys.amps_known) pVal=sys.amps.toFixed(2)+' A';
+    else if(sys.power_status==='ok') pVal='stable';
+    else if(sys.power_status==='low') pVal='low';
+    const pSub=sys.power_status==='ok'?'enough power':(sys.power_status==='low'?'below minimum':(sys.power_status==='warn'?'was low':'no meter'));
     $('sysMet').innerHTML=
       tile('','Host',sys.hostname||'—',sys.os+'/'+sys.arch)+
-      tile(sys.temp_c?'':'','Temp',sys.temp_c?sys.temp_c.toFixed(1)+' °C':'—','CPU')+
+      tile(tCls,'Temp',sys.temp_f?sys.temp_f.toFixed(1)+' °F':'—',tSub)+
+      tile(pCls,'Supply',pVal,pSub)+
       tile('','Disk',sys.disk_free_gb?sys.disk_free_gb.toFixed(1)+' GB free':'—',
         sys.disk_total_gb?sys.disk_total_gb.toFixed(1)+' GB total':'');
+    if($('pwrMsg')) $('pwrMsg').textContent=sys.power_detail||'';
     $('s_sys').textContent=sys.version||'';
     $('s_sdr').textContent=(sys.sdr_devices||[]).length+' device(s)';
     if(sys.update_available){
@@ -371,6 +417,36 @@ async function refreshStatus(){
 async function checkUpdate(){try{const j=await api('/api/update/check',{method:'POST'});$('updMsg').textContent=j.message;toast(j.message)}catch(e){toast(String(e.message||e))}}
 async function installUpdate(){try{const j=await api('/api/update/install',{method:'POST'});$('updMsg').textContent=j.message;toast(j.message)}catch(e){toast(String(e.message||e))}}
 async function restart(){try{const j=await api('/api/restart',{method:'POST'});toast(j.message)}catch(e){toast(String(e.message||e))}}
-async function reloadAll(){await reloadCfg(); await refreshStatus()}
+async function refreshLogos(){
+  try{
+    const logos=await api('/api/logos');
+    const mt={};
+    (logos||[]).forEach(l=>{mt[l.channel_id]=l.mtime||1});
+    (cfg.channels||[]).forEach(c=>{c._logo=mt[c.id]||0});
+    const ordered=(cfg.channels||[]).filter(c=>c._logo);
+    $('brandLogos').innerHTML=ordered.map(c=>'<img alt="" src="/api/logo?channel='+encodeURIComponent(c.id)+'&v='+c._logo+'">').join('');
+    if($('logoEditors')) $('logoEditors').innerHTML=(cfg.channels||[]).map(c=>logoRow(c)).join('');
+    const n=ordered.length;
+    if($('s_brand')) $('s_brand').textContent=(cfg.ui_title||'MeshRelay Feeder')+(n?' · '+n+' logo'+(n===1?'':'s'):'');
+    document.querySelectorAll('[data-logo-file]').forEach(el=>{
+      el.onchange=async ()=>{
+        const file=el.files&&el.files[0]; if(!file) return;
+        try{
+          await api('/api/logo?channel='+encodeURIComponent(el.dataset.logoFile),{method:'POST',headers:{'Content-Type':file.type||'application/octet-stream'},body:file});
+          toast('Logo saved'); await refreshLogos();
+        }catch(e){toast(String(e.message||e))}
+      };
+    });
+    document.querySelectorAll('[data-logo-del]').forEach(el=>{
+      el.onclick=async ()=>{
+        try{
+          await api('/api/logo?channel='+encodeURIComponent(el.dataset.logoDel),{method:'DELETE'});
+          toast('Logo removed'); await refreshLogos();
+        }catch(e){toast(String(e.message||e))}
+      };
+    });
+  }catch(e){}
+}
+async function reloadAll(){await reloadCfg(); await refreshLogos(); await refreshStatus()}
 reloadAll(); statusTimer=setInterval(refreshStatus, 2000);
 </script></body></html>`

@@ -4,6 +4,9 @@
   "opus_hz": 16000,
   "preroll_ms": 250,
   "hang_ms": 1000,
+  "ui_title": "MeshRelay Feeder",
+  "power_min_volts": 4.8,
+  "power_min_amps": 2.5,
   "sdr": {
     "mode": "rtl",
     "primary_center_mhz": 154.0,
