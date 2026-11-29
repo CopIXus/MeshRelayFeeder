@@ -139,8 +139,8 @@ th{color:var(--muted);font-size:.66rem;text-transform:uppercase}
 <section class="card cl" id=c_sdr>
 <h2 onclick=toggle(this)><span>SDR devices</span><small id=s_sdr></small></h2>
 <div class=body>
+<p class=hint>One card appears for each RTL-SDR or Airspy that is plugged in. Unplug a stick and its card goes away; settings are kept for when it returns.</p>
 <div id=sdrEditors></div>
-<div class=row><button type=button class=s onclick=addSDRDevice()>Add device</button></div>
 <p class=hint id=sdrPresent></p>
 </div></section>
 
@@ -267,8 +267,66 @@ function tempBar(f){
 }
 
 function deviceOptions(selected){
-  const devs=(cfg.sdr&&cfg.sdr.devices)||[];
-  return devs.map(d=>'<option value="'+esc(d.id)+'" '+(String(selected)===String(d.id)?'selected':'')+'>'+esc((d.label||('SDR '+d.id))+' · '+d.center_mhz+' MHz')+'</option>').join('');
+  const byId={};
+  ((cfg.sdr&&cfg.sdr.devices)||[]).forEach(d=>{byId[String(d.id)]=d});
+  const ids=new Set((lastUSB||[]).map(u=>String(u.id!=null?u.id:u.index)));
+  if(selected!=null&&selected!=='') ids.add(String(selected));
+  if(!ids.size) ids.add('0');
+  return [...ids].map(id=>{
+    const d=byId[id]||{id,label:'SDR '+id,center_mhz:''};
+    const on=lastUSB.find(u=>String(u.id)===String(id)||String(u.index)===String(id));
+    const label=(d.label||('SDR '+id))+' · '+(d.center_mhz||'?')+' MHz'+(on?'':' (unplugged)');
+    return '<option value="'+esc(id)+'" '+(String(selected)===String(id)?'selected':'')+'>'+esc(label)+'</option>';
+  }).join('');
+}
+
+function syncDevicesFromUSB(){
+  if(!cfg) return;
+  if(!cfg.sdr) cfg.sdr={};
+  cfg.sdr.devices=cfg.sdr.devices||[];
+  const byId={};
+  cfg.sdr.devices.forEach(d=>{byId[String(d.id)]=d});
+  (lastUSB||[]).forEach(u=>{
+    const id=String(u.id!=null?u.id:u.index);
+    if(byId[id]) return;
+    const fallback=cfg.sdr.devices[Number(id)]||cfg.sdr.devices[0]||{};
+    const d={
+      id,
+      label: Number(id)===0?'Primary':('SDR '+id),
+      mode: fallback.mode||cfg.sdr.mode||'rtl',
+      center_mhz: fallback.center_mhz||(Number(id)===0?(cfg.sdr.primary_center_mhz||154.64):(cfg.sdr.secondary_center_mhz||151.39)),
+      gain: fallback.gain||cfg.sdr.gain||32.8,
+      serial:''
+    };
+    cfg.sdr.devices.push(d);
+    byId[id]=d;
+  });
+}
+
+function presentDevices(){
+  syncDevicesFromUSB();
+  const ids=new Set((lastUSB||[]).map(u=>String(u.id!=null?u.id:u.index)));
+  return ((cfg.sdr&&cfg.sdr.devices)||[]).filter(d=>ids.has(String(d.id)));
+}
+
+function renderSDREditors(){
+  if(!cfg||!$('sdrEditors')) return;
+  const present=presentDevices();
+  if(!present.length){
+    $('sdrEditors').innerHTML='<p class=hint>No SDR on USB. Plug in an RTL-SDR or Airspy and this card will appear.</p>';
+  } else {
+    $('sdrEditors').innerHTML=present.map((d,i)=>sdrCard(d,i)).join('');
+  }
+  $('s_sdr').textContent=present.length+' on USB'+(cfg.sdr.devices.length>present.length?' · '+(cfg.sdr.devices.length-present.length)+' saved offline':'');
+  $('sdrPresent').textContent=lastUSB.length
+    ? ('On USB now: '+lastUSB.map(d=>'#'+d.index+' '+d.name).join(' · '))
+    : 'No RTL/Airspy seen in lsusb';
+  document.querySelectorAll('#sdrEditors input,#sdrEditors select').forEach(el=>{
+    if(el.dataset.bound) return;
+    el.dataset.bound='1';
+    el.addEventListener('input',markDirty);
+    el.addEventListener('change',markDirty);
+  });
 }
 
 function renderEditors(){
@@ -276,8 +334,7 @@ function renderEditors(){
   if(!cfg.sdr) cfg.sdr={};
   if(!cfg.sdr.devices||!cfg.sdr.devices.length){
     cfg.sdr.devices=[
-      {id:'0',label:'Primary',mode:cfg.sdr.mode||'rtl',center_mhz:cfg.sdr.primary_center_mhz||154,gain:cfg.sdr.gain||32.8},
-      {id:'1',label:'Secondary',mode:'rtl',center_mhz:cfg.sdr.secondary_center_mhz||151,gain:cfg.sdr.gain||32.8}
+      {id:'0',label:'Primary',mode:cfg.sdr.mode||'rtl',center_mhz:cfg.sdr.primary_center_mhz||154,gain:cfg.sdr.gain||32.8}
     ];
   }
   $('listen').value=cfg.status_listen||'';
@@ -290,7 +347,7 @@ function renderEditors(){
   $('htitle').textContent=(cfg.ui_title||'MeshRelay Feeder');
   document.title=(cfg.ui_title||'MeshRelay Feeder');
   $('con_pw').placeholder=cfg.console_password_set?'set — leave blank to keep':'set a console password';
-  $('sdrEditors').innerHTML=cfg.sdr.devices.map((d,i)=>sdrCard(d,i)).join('');
+  renderSDREditors();
   $('chEditors').innerHTML=(cfg.channels||[]).map((c,i)=>channelCard(c,i)).join('');
   $('srvEditors').innerHTML=(cfg.servers||[]).map((s,i)=>serverCard(s,i)).join('')||'<p class=hint>No servers yet.</p>';
   const withLogo=(cfg.channels||[]).filter(c=>c._logo).length;
@@ -298,7 +355,6 @@ function renderEditors(){
   $('logoEditors').innerHTML=(cfg.channels||[]).map(c=>logoRow(c)).join('')||'<p class=hint>Add a channel before attaching logos.</p>';
   $('s_ch').textContent=(cfg.channels||[]).filter(c=>c.enabled).length+' enabled';
   $('s_srv').textContent=(cfg.servers||[]).filter(s=>s.host).length+' connected configs';
-  $('s_sdr').textContent=cfg.sdr.devices.length+' configured';
   refreshLogos();
   document.querySelectorAll('input,select,textarea').forEach(el=>{
     if(el.dataset.bound) return;
@@ -309,19 +365,18 @@ function renderEditors(){
 }
 
 function sdrCard(d,i){
-  const present=lastUSB.find(u=>String(u.id)===String(d.id)||String(u.index)===String(d.id));
-  return '<div class=chn data-di="'+i+'">'+
+  const usb=lastUSB.find(u=>String(u.id)===String(d.id)||String(u.index)===String(d.id));
+  return '<div class=chn data-di="'+i+'" data-dev-id="'+esc(d.id)+'">'+
     '<div class=g>'+
-    '<div><label class=l>ID</label><input data-df=id value="'+esc(d.id)+'"></div>'+
+    '<div><label class=l>ID</label><input data-df=id value="'+esc(d.id)+'" readonly></div>'+
     '<div><label class=l>Label</label><input data-df=label value="'+esc(d.label||'')+'"></div>'+
-    '<div><label class=l>Serial (optional)</label><input data-df=serial value="'+esc(d.serial||'')+'" placeholder="rtl_airband serial="></div>'+
+    '<div><label class=l>Serial (optional)</label><input data-df=serial value="'+esc(d.serial||'')+'" placeholder="keeps USB order stable"></div>'+
     '<div><label class=l>Mode</label><select data-df=mode><option value=rtl '+(d.mode!=='airspy'?'selected':'')+'>RTL-SDR</option><option value=airspy '+(d.mode==='airspy'?'selected':'')+'>Airspy</option></select></div>'+
     '<div><label class=l>Center MHz</label><input data-df=center_mhz type=number step=0.001 value="'+(d.center_mhz??'')+'"></div>'+
     '<div><label class=l>Gain</label><input data-df=gain type=number step=0.1 value="'+(d.gain??32.8)+'"></div>'+
     '</div>'+
-    '<div class=row><span class="bd '+(present?'ok':'warn')+'">'+(present?'USB present':'not on USB')+'</span>'+
-    '<button type=button class=s onclick="removeSDRDevice('+i+')">Remove</button></div>'+
-    (present?'<p class=hint>'+esc(present.name)+'</p>':'')+
+    '<div class=row><span class="bd ok">on USB</span></div>'+
+    (usb?'<p class=hint>'+esc(usb.name)+'</p>':'')+
     '</div>';
 }
 
@@ -393,11 +448,17 @@ function readEditors(){
   out.power_min_amps=num($('min_amps').value)||2.5;
   const pw=$('con_pw').value;
   if(pw) out.console_password=pw; else delete out.console_password;
-  out.sdr={mode:'rtl', devices:[...document.querySelectorAll('#sdrEditors .chn[data-di]')].map(card=>{
+  // Merge edits for sticks currently on USB; keep saved rows for unplugged sticks.
+  const merged=((cfg.sdr&&cfg.sdr.devices)||[]).map(d=>({...d}));
+  const byId={}; merged.forEach((d,i)=>{byId[String(d.id)]=i});
+  [...document.querySelectorAll('#sdrEditors .chn[data-dev-id]')].forEach(card=>{
     const get=f=>{const el=card.querySelector('[data-df="'+f+'"]'); return el?el.value:''};
-    return {id:get('id'), label:get('label'), serial:get('serial'), mode:get('mode')||'rtl',
+    const id=get('id')||card.dataset.devId;
+    const row={id, label:get('label'), serial:get('serial'), mode:get('mode')||'rtl',
       center_mhz:num(get('center_mhz')), gain:num(get('gain'))};
-  })};
+    if(byId[id]!=null) merged[byId[id]]=row; else merged.push(row);
+  });
+  out.sdr={mode:'rtl', devices:merged};
   if(out.sdr.devices[0]){ out.sdr.mode=out.sdr.devices[0].mode||'rtl'; out.sdr.primary_center_mhz=out.sdr.devices[0].center_mhz; out.sdr.gain=out.sdr.devices[0].gain; }
   if(out.sdr.devices[1]) out.sdr.secondary_center_mhz=out.sdr.devices[1].center_mhz;
   out.channels=[...document.querySelectorAll('#chEditors .chn')].map(card=>{
@@ -443,14 +504,6 @@ function addFeed(si){
   cfg.servers[si].feeds.push({channel_id:ch?ch.id:'', lmr_username:'', lmr_password:''});
   markDirty(); renderEditors();
 }
-function addSDRDevice(){
-  cfg.sdr=cfg.sdr||{}; cfg.sdr.devices=cfg.sdr.devices||[];
-  const n=cfg.sdr.devices.length;
-  cfg.sdr.devices.push({id:String(n), label:'SDR '+n, mode:'rtl', center_mhz:151, gain:32.8});
-  markDirty(); renderEditors();
-}
-function removeSDRDevice(i){cfg.sdr.devices.splice(i,1); markDirty(); renderEditors()}
-
 async function reloadCfg(){
   cfg=await api('/api/config');
   clearDirty(); renderEditors();
@@ -467,11 +520,14 @@ async function refreshStatus(){
   try{
     const [st,sys]=await Promise.all([api('/api/status'), api('/api/system')]);
     $('hver').textContent=sys.version||'dev';
+    const usbKey=JSON.stringify(sys.sdr_usb||[]);
+    const usbChanged=usbKey!==JSON.stringify(lastUSB||[]);
     lastUSB=sys.sdr_usb||[];
     renderOverview(st,sys);
-    $('sdrPresent').textContent=lastUSB.length
-      ? ('On USB now: '+lastUSB.map(d=>'#'+d.index+' '+d.name).join(' · '))
-      : 'No RTL/Airspy seen in lsusb';
+    if(usbChanged||!$('sdrEditors').dataset.ready){
+      renderSDREditors();
+      $('sdrEditors').dataset.ready='1';
+    }
     const tCls=sys.temp_status==='hot'?'bad':(sys.temp_status==='warm'?'warn':(sys.temp_status==='normal'?'ok':''));
     const tSub=sys.temp_status==='normal'?'in range':(sys.temp_status==='warm'?'warm':(sys.temp_status==='hot'?'above range':'CPU'));
     const pCls=sys.power_status==='low'?'bad':(sys.power_status==='warn'?'warn':(sys.power_status==='ok'?'ok':''));
@@ -491,7 +547,10 @@ async function refreshStatus(){
     if($('pwrMsg')) $('pwrMsg').textContent=sys.power_detail||'';
     if($('pwrAdvice')) $('pwrAdvice').textContent=sys.power_advice||'';
     $('s_sys').textContent=sys.version||'';
-    $('s_sdr').textContent=((cfg&&cfg.sdr&&cfg.sdr.devices)?cfg.sdr.devices.length:0)+' cfg · '+lastUSB.length+' USB';
+    if($('s_sdr')&&cfg&&cfg.sdr){
+      const n=(lastUSB||[]).length;
+      $('s_sdr').textContent=n+' on USB';
+    }
     if(sys.update_available){
       $('updBanner').className='upd';
       $('updBanner').textContent='Update available: '+sys.local_rev+' → '+sys.remote_rev;
