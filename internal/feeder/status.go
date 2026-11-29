@@ -35,7 +35,8 @@ type ChannelStatus struct {
 	LastUnitAt        time.Time `json:"last_unit_at,omitempty"`
 	CallText          string    `json:"call_text,omitempty"`
 	// Traffic is 1 Hz samples for the last 10 minutes: 0=no PCM, 1=idle, 2=open.
-	Traffic []uint8 `json:"traffic,omitempty"`
+	// Stored as []int so JSON stays a number array (Go encodes []uint8 as base64).
+	Traffic []int `json:"traffic,omitempty"`
 }
 
 // SessionStatus is one MRS1 login.
@@ -50,7 +51,7 @@ type SessionStatus struct {
 type channelState struct {
 	ChannelStatus
 	callOpenAt time.Time
-	traffic    []uint8
+	traffic    []int
 	trafficAt  time.Time
 }
 
@@ -85,7 +86,7 @@ func (h *StatusHub) EnsureChannel(id, name string, enabled, needsSecond bool) {
 		ChannelStatus: ChannelStatus{
 			ID: id, Name: name, Enabled: enabled, NeedsSecondDongle: needsSecond,
 		},
-		traffic: make([]uint8, trafficHistorySec),
+		traffic: make([]int, trafficHistorySec),
 	}
 }
 
@@ -177,7 +178,7 @@ func (h *StatusHub) TickTraffic() {
 	defer h.mu.Unlock()
 	now := time.Now().UTC()
 	for _, c := range h.channels {
-		var v uint8
+		var v int
 		switch {
 		case !c.Enabled:
 			v = 0
@@ -189,7 +190,7 @@ func (h *StatusHub) TickTraffic() {
 			v = 1
 		}
 		if len(c.traffic) != trafficHistorySec {
-			c.traffic = make([]uint8, trafficHistorySec)
+			c.traffic = make([]int, trafficHistorySec)
 		}
 		copy(c.traffic, c.traffic[1:])
 		c.traffic[trafficHistorySec-1] = v
@@ -215,7 +216,7 @@ func (h *StatusHub) Snapshot() StatusSnapshot {
 			cp.AirtimeMS = c.AirtimeMS + cp.LastCallMS
 		}
 		if len(c.traffic) > 0 {
-			cp.Traffic = append([]uint8(nil), c.traffic...)
+			cp.Traffic = append([]int(nil), c.traffic...)
 		}
 		out.Channels = append(out.Channels, cp)
 	}
