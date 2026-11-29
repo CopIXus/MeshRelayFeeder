@@ -139,6 +139,8 @@ Without `-tags libopus`, the binary still speaks MRS1 but Opus frames are silenc
 
 Example shape (placeholders only): see [`config.example.json`](config.example.json) and [`internal/channels/example_channels.json`](internal/channels/example_channels.json).
 
+**Channel naming (recommended):** `STATE County Discipline` — display `TN Carter Sheriff`, id `tn_carter_sheriff` (USA implied; omit the word County). Same name on the MeshRelay LMR bridge so ATAK markers match the feeder table.
+
 ### One vs two dongles
 
 Configure each stick under `sdr.devices` (center MHz, gain, optional USB serial). Assign channels with `device_id`. Channels far outside the first stick’s span set `needs_second_dongle` and point at the second device. If that stick is missing from USB, rtl_airband is generated without it so the first stick keeps running. A second RTL-SDR needs a solid 5.1 V / 2.5 A supply or a powered USB hub.
