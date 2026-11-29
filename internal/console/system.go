@@ -34,12 +34,22 @@ type SysInfo struct {
 	PowerDetail          string `json:"power_detail,omitempty"`
 	DiskFreeGB float64 `json:"disk_free_gb,omitempty"`
 	DiskTotalGB float64 `json:"disk_total_gb,omitempty"`
-	SDRDevices []string `json:"sdr_devices"`
+	SDRDevices []string   `json:"sdr_devices"`
+	SDRUSB     []SDRUSBInfo `json:"sdr_usb"`
+	PowerAdvice string    `json:"power_advice,omitempty"`
 	HasRemote  bool    `json:"has_remote"`
 	RemoteURL  string  `json:"remote_url,omitempty"`
 	LocalRev   string  `json:"local_rev,omitempty"`
 	RemoteRev  string  `json:"remote_rev,omitempty"`
 	UpdateAvail bool   `json:"update_available"`
+}
+
+// SDRUSBInfo is one physical stick seen on USB.
+type SDRUSBInfo struct {
+	Index  int    `json:"index"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Serial string `json:"serial,omitempty"`
 }
 
 func collectSysInfo(installDir string) SysInfo {
@@ -54,7 +64,11 @@ func collectSysInfo(installDir string) SysInfo {
 	info.TempC = readTempC()
 	info.TempF, info.TempStatus = classifyTempC(info.TempC)
 	info.DiskFreeGB, info.DiskTotalGB = diskGB("/")
-	info.SDRDevices = listUSBSDR()
+	info.SDRUSB = listUSBSDRInfo()
+	for _, d := range info.SDRUSB {
+		info.SDRDevices = append(info.SDRDevices, d.Name)
+	}
+	info.PowerAdvice = "Official supply for this board: 5.1 V at 2.5 A on a short cable. One RTL-SDR draws about 300 mA while streaming; two need about 600 mA. The Pi USB ports share about 1.2 A total — put a second stick on a powered USB hub. A second stick will not stay up while the under-voltage flag is set."
 	info.HasRemote, info.RemoteURL, info.LocalRev, info.RemoteRev, info.UpdateAvail = gitState(installDir)
 	return info
 }
@@ -99,18 +113,44 @@ func diskGB(path string) (free, total float64) {
 }
 
 func listUSBSDR() []string {
+	var names []string
+	for _, d := range listUSBSDRInfo() {
+		names = append(names, d.Name)
+	}
+	return names
+}
+
+func listUSBSDRInfo() []SDRUSBInfo {
 	out, err := exec.Command("lsusb").Output()
 	if err != nil {
 		return nil
 	}
-	var found []string
+	var found []SDRUSBInfo
+	idx := 0
 	for _, line := range strings.Split(string(out), "\n") {
 		l := strings.ToLower(line)
-		if strings.Contains(l, "rtl") || strings.Contains(l, "airspy") || strings.Contains(l, "sdr") {
-			found = append(found, strings.TrimSpace(line))
+		if !(strings.Contains(l, "rtl") || strings.Contains(l, "airspy") || strings.Contains(l, "sdr")) {
+			continue
 		}
+		name := strings.TrimSpace(line)
+		found = append(found, SDRUSBInfo{
+			Index: idx, ID: strconv.Itoa(idx), Name: name,
+		})
+		idx++
 	}
 	return found
+}
+
+func presentDeviceIDs() map[string]bool {
+	m := map[string]bool{}
+	for _, d := range listUSBSDRInfo() {
+		m[d.ID] = true
+		m[strconv.Itoa(d.Index)] = true
+	}
+	if len(m) == 0 {
+		return nil
+	}
+	return m
 }
 
 func gitState(dir string) (hasRemote bool, remoteURL, local, remote string, update bool) {

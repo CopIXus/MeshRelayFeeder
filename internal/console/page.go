@@ -27,7 +27,7 @@ const consoleHTML = `<!DOCTYPE html><html lang=en><head>
 --acc:#3dd68c;--acc2:#2eb877;--bad:#ff6b7a;--warn:#f0c14a;--field:#0e141d;--fb:#33425a}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.4 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text)}
-.wrap{max-width:860px;margin:0 auto;padding:0 14px 110px}
+.wrap{max-width:960px;margin:0 auto;padding:0 14px 110px}
 header{position:sticky;top:0;z-index:5;background:rgba(11,16,23,.92);backdrop-filter:blur(6px);
 border-bottom:1px solid var(--line);margin:0 -14px 14px;padding:10px 14px;display:flex;align-items:center;gap:10px}
 .ht{flex:1;min-width:0}.ht h1{font-size:1.2rem;margin:0;line-height:1.2}
@@ -65,6 +65,10 @@ button.s{background:#223046;color:var(--text)}button.s:hover{background:#2b3b55}
 .m span{display:block;font-size:.66rem;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;font-weight:700}
 .m b{display:block;font-size:1.1rem;margin:1px 0 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .m em{display:block;font-style:normal;font-size:.74rem;color:var(--muted)}
+.tbar{position:relative;height:10px;border-radius:999px;margin-top:6px;background:linear-gradient(90deg,#3dd68c 0%,#3dd68c 70.3%,#f0c14a 70.3%,#f0c14a 85.4%,#ff6b7a 85.4%,#ff6b7a 100%)}
+.tbar i{position:absolute;top:-3px;width:4px;height:16px;background:#fff;border-radius:2px;transform:translateX(-50%);box-shadow:0 0 0 1px #0008}
+.wf{width:100%;height:auto;display:block;background:#000;border-radius:8px;border:1px solid var(--line)}
+.wflabels{display:flex;flex-direction:column;gap:2px;margin-top:6px;font-size:.72rem;color:var(--muted)}
 .cl>h2{cursor:pointer;margin:0;user-select:none;width:100%}
 .cl>h2:after{content:"";flex:none;width:7px;height:7px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 3px 4px 4px}
 .cl.open>h2:after{transform:rotate(-135deg);margin-bottom:-2px}
@@ -79,13 +83,14 @@ button.s{background:#223046;color:var(--text)}button.s:hover{background:#2b3b55}
 .upd.bad{border-color:var(--bad);background:#2a1519}
 #bar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:#101823;border-top:1px solid var(--line);padding:10px 14px;display:none}
 #bar.show{display:block}
-#bar .in{max-width:860px;margin:0 auto;display:flex;gap:8px;align-items:center}
+#bar .in{max-width:960px;margin:0 auto;display:flex;gap:8px;align-items:center}
 #bar span{flex:1;font-size:.85rem;color:var(--warn);font-weight:600}
 #toast{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);background:#223046;color:var(--text);padding:9px 14px;border-radius:8px;font-size:.85rem;display:none;z-index:7;max-width:90vw}
 .bd{font-size:.68rem;font-weight:700;padding:2px 8px;border-radius:999px;background:#223046;color:var(--muted);text-transform:uppercase}
 .bd.ok{background:#17291f;color:var(--acc)}.bd.bad{background:#2a1519;color:var(--bad)}.bd.warn{background:#2c2614;color:var(--warn)}
-table{width:100%;border-collapse:collapse;font-size:.8rem}th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left}
-th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
+table{width:100%;border-collapse:collapse;font-size:.78rem}th,td{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left}
+th{color:var(--muted);font-size:.66rem;text-transform:uppercase}
+.hide{display:none}
 </style></head><body><div class=wrap>
 <header>
 <div id=brandLogos class=blogs></div>
@@ -98,11 +103,13 @@ th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
 <h2>Overview <small id=up></small></h2>
 <div id=updBanner class="upd hide"></div>
 <div class=m id=met></div>
+<h3>Traffic (10 min)</h3>
+<canvas id=wf class=wf width=900 height=120 aria-label="Channel traffic waterfall"></canvas>
+<div class=wflabels id=wfLabels></div>
 <h3>Channels</h3>
 <div id=chTable></div>
 <h3>MeshRelay sessions</h3>
 <div id=ssTable></div>
-<p class=hint>Tone open means CTCSS/DCS matched. PCM means rtl_airband is delivering samples. Sessions are MRS1 logins to each MeshRelayServer.</p>
 </section>
 
 <div class=sh><span>Settings</span>
@@ -119,28 +126,22 @@ th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
 <section class="card cl open" id=c_ch>
 <h2 onclick=toggle(this)><span>Channels</span><small id=s_ch></small></h2>
 <div class=body>
-<p class=hint>Group nearby NFM channels under one RTL-SDR center frequency. Channels outside that span need a second dongle (or Airspy).</p>
 <div id=chEditors></div>
 </div></section>
 
 <section class="card cl open" id=c_srv>
 <h2 onclick=toggle(this)><span>MeshRelay servers</span><small id=s_srv></small></h2>
 <div class=body>
-<p class=hint>Passwords are write-only — leave blank to keep the current value. Zello inject is optional (mesh channels 150–199).</p>
 <div id=srvEditors></div>
 <div class=row><button type=button class=s onclick=addServer()>Add server</button></div>
 </div></section>
 
 <section class="card cl" id=c_sdr>
-<h2 onclick=toggle(this)><span>SDR</span><small id=s_sdr></small></h2>
+<h2 onclick=toggle(this)><span>SDR devices</span><small id=s_sdr></small></h2>
 <div class=body>
-<div class=g>
-<div><label class=l>Mode</label><select id=sdr_mode><option value=rtl>RTL-SDR</option><option value=airspy>Airspy</option></select></div>
-<div><label class=l>Primary center MHz</label><input id=sdr_pri type=number step=0.001></div>
-<div><label class=l>Secondary center MHz</label><input id=sdr_sec type=number step=0.001></div>
-<div><label class=l>Gain</label><input id=sdr_gain type=number step=0.1></div>
-</div>
-<pre id=sdrList class=hint style="margin-top:10px;white-space:pre-wrap"></pre>
+<div id=sdrEditors></div>
+<div class=row><button type=button class=s onclick=addSDRDevice()>Add device</button></div>
+<p class=hint id=sdrPresent></p>
 </div></section>
 
 <section class="card cl" id=c_sys>
@@ -157,6 +158,7 @@ th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
 </div>
 <div class=m id=sysMet style="margin-top:12px"></div>
 <p class=hint id=pwrMsg></p>
+<p class=hint id=pwrAdvice></p>
 <div class=row>
 <button type=button class=s onclick=checkUpdate()>Check for updates</button>
 <button type=button class=s onclick=installUpdate()>Install update</button>
@@ -171,7 +173,7 @@ th{color:var(--muted);font-size:.68rem;text-transform:uppercase}
 <div id=toast></div>
 </div>
 <script>
-let cfg=null, dirty=false, statusTimer=null;
+let cfg=null, dirty=false, statusTimer=null, lastUSB=[];
 const $=id=>document.getElementById(id);
 function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';setTimeout(()=>t.style.display='none',3500)}
 function markDirty(){dirty=true;$('bar').classList.add('show')}
@@ -181,6 +183,9 @@ function allCards(open){document.querySelectorAll('.cl').forEach(c=>c.classList.
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function num(v){const n=Number(v);return Number.isFinite(n)?n:0}
 function fmtTime(t){if(!t||t.startsWith('0001'))return '—';const d=new Date(t);return isNaN(d)? '—':d.toLocaleTimeString()}
+function fmtMS(ms){if(ms==null||ms<0)return '—';if(ms<1000)return ms+' ms';const s=ms/1000;if(s<60)return s.toFixed(1)+' s';return Math.floor(s/60)+'m '+Math.round(s%60)+'s'}
+function byName(a,b){return String(a.name||'').localeCompare(String(b.name||''),undefined,{sensitivity:'base'})}
+function byLabel(a,b){return String(a.label||'').localeCompare(String(b.label||''),undefined,{sensitivity:'base'})}
 
 async function api(path,opts){
   const r=await fetch(path,opts);
@@ -191,41 +196,90 @@ async function api(path,opts){
   return j;
 }
 
+function paintWaterfall(channels){
+  const canvas=$('wf'); if(!canvas) return;
+  const rows=(channels||[]).slice().sort(byName);
+  const h=Math.max(48, rows.length*22);
+  const w=canvas.clientWidth||900;
+  if(canvas.width!==w) canvas.width=w;
+  canvas.height=h;
+  const ctx=canvas.getContext('2d');
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,w,h);
+  const colors=['#1a1f28','#2a364a','#3dd68c'];
+  rows.forEach((c,ri)=>{
+    const traf=c.traffic||[];
+    const rowH=h/Math.max(rows.length,1);
+    const y=ri*rowH;
+    const n=traf.length||1;
+    for(let i=0;i<n;i++){
+      const v=traf[i]||0;
+      ctx.fillStyle=colors[Math.min(2,v)]||colors[0];
+      const x=(i/n)*w;
+      ctx.fillRect(x,y+1,(w/n)+0.5,rowH-2);
+    }
+  });
+  $('wfLabels').innerHTML=rows.map(c=>'<div>'+esc(c.name)+(c.tone_open?' · open':'')+'</div>').join('');
+}
+
 function renderOverview(st, sys){
-  const open= (st.channels||[]).filter(c=>c.tone_open).length;
-  const online=(st.sessions||[]).filter(s=>s.online).length;
-  const totalS=(st.sessions||[]).length;
-  const sdr=(sys.sdr_devices||[]).length;
+  const chans=(st.channels||[]).slice().sort(byName);
+  const sess=(st.sessions||[]).slice().sort(byLabel);
+  const open=chans.filter(c=>c.tone_open).length;
+  const online=sess.filter(s=>s.online).length;
+  const totalS=sess.length;
+  const sdr=(sys.sdr_usb||sys.sdr_devices||[]).length;
   $('met').innerHTML=
-    tile(sdr?'ok':'bad','SDR',sdr?sdr+' USB':'none',sys.sdr_devices?.[0]||'plug in RTL-SDR')+
-    tile(open?'ok':'','Tone open',open+' / '+(st.channels||[]).length,'active channels')+
+    tile(sdr?'ok':'bad','SDR',sdr?sdr+' USB':'none',(sys.sdr_usb&&sys.sdr_usb[0]?sys.sdr_usb[0].name:sys.sdr_devices?.[0])||'plug in RTL-SDR')+
+    tile(open?'ok':'','Tone open',open+' / '+chans.length,'active channels')+
     tile(online===totalS&&totalS?'ok':(online?'warn':'bad'),'Sessions',online+' / '+totalS,'MeshRelay logins');
-  $('chTable').innerHTML='<table><thead><tr><th>Channel</th><th>State</th><th>Tone</th><th>PCM</th><th>Frames</th></tr></thead><tbody>'+
-    (st.channels||[]).map(c=>{
+  paintWaterfall(chans);
+  $('chTable').innerHTML='<table><thead><tr><th>Channel</th><th>State</th><th>Tone</th><th>Unit</th><th>Calls</th><th>Last</th><th>Air</th><th>PCM age</th><th>Frames</th></tr></thead><tbody>'+
+    chans.map(c=>{
       let state='idle', cls='';
       if(c.needs_second_dongle && !c.enabled){state='needs 2nd dongle';cls='warn'}
       else if(!c.enabled){state='disabled';cls=''}
       else if(c.tone_open){state='open';cls='ok'}
       else if(c.last_pcm_at && !c.last_pcm_at.startsWith('0001')){state='listening';cls='ok'}
       else {state='waiting PCM';cls='warn'}
-      return '<tr><td>'+esc(c.name)+'</td><td><span class="bd '+cls+'">'+state+'</span></td><td>'+(c.tone_open?'open':'closed')+
-        '</td><td>'+fmtTime(c.last_pcm_at)+'</td><td>'+c.frames_sent+'</td></tr>';
+      const call=c.call_text||c.name;
+      return '<tr><td>'+esc(call)+'</td><td><span class="bd '+cls+'">'+state+'</span></td><td>'+(c.tone_open?'open':'closed')+
+        '</td><td>'+esc(c.last_unit_id||'—')+'</td><td>'+(c.calls||0)+'</td><td>'+fmtMS(c.last_call_ms)+
+        '</td><td>'+fmtMS(c.airtime_ms)+'</td><td>'+fmtMS(c.pcm_age_ms)+'</td><td>'+c.frames_sent+'</td></tr>';
     }).join('')+'</tbody></table>';
   $('ssTable').innerHTML='<table><thead><tr><th>Label</th><th>Server</th><th>Channel</th><th>Kind</th><th>Online</th></tr></thead><tbody>'+
-    ((st.sessions||[]).length?(st.sessions||[]).map(s=>'<tr><td>'+esc(s.label)+'</td><td>'+esc(s.server)+'</td><td>'+esc(s.channel_id)+
+    (sess.length?sess.map(s=>'<tr><td>'+esc(s.label)+'</td><td>'+esc(s.server)+'</td><td>'+esc(s.channel_id)+
       '</td><td>'+esc(s.kind)+'</td><td><span class="bd '+(s.online?'ok':'bad')+'">'+(s.online?'up':'down')+'</span></td></tr>').join(''):
       '<tr><td colspan=5 class=hint>No MeshRelay sessions yet — add a server with host and gateway accounts.</td></tr>')+
     '</tbody></table>';
-  const anyOnline=online>0, anyPCM=(st.channels||[]).some(c=>c.last_pcm_at && !c.last_pcm_at.startsWith('0001'));
+  const anyOnline=online>0, anyPCM=chans.some(c=>c.last_pcm_at && !c.last_pcm_at.startsWith('0001'));
   $('hdot').className='dot '+(anyOnline||anyPCM?'ok':(sdr?'warn':'bad'));
   $('hstate').textContent=anyOnline?'linked':(anyPCM?'receiving':(sdr?'ready':'no SDR'));
   $('up').textContent='started '+fmtTime(st.started_at);
 }
 
-function tile(cls,label,val,sub){return '<div class="'+cls+'"><span>'+label+'</span><b>'+esc(val)+'</b><em>'+esc(sub)+'</em></div>'}
+function tile(cls,label,val,sub,extra){return '<div class="'+cls+'"><span>'+label+'</span><b>'+esc(val)+'</b><em>'+esc(sub)+'</em>'+(extra||'')+'</div>'}
+
+function tempBar(f){
+  if(!f) return '';
+  const min=32, max=185;
+  const pct=Math.max(0,Math.min(100,((f-min)/(max-min))*100));
+  return '<div class=tbar title="32–185 °F operating scale"><i style="left:'+pct+'%"></i></div>';
+}
+
+function deviceOptions(selected){
+  const devs=(cfg.sdr&&cfg.sdr.devices)||[];
+  return devs.map(d=>'<option value="'+esc(d.id)+'" '+(String(selected)===String(d.id)?'selected':'')+'>'+esc((d.label||('SDR '+d.id))+' · '+d.center_mhz+' MHz')+'</option>').join('');
+}
 
 function renderEditors(){
   if(!cfg) return;
+  if(!cfg.sdr) cfg.sdr={};
+  if(!cfg.sdr.devices||!cfg.sdr.devices.length){
+    cfg.sdr.devices=[
+      {id:'0',label:'Primary',mode:cfg.sdr.mode||'rtl',center_mhz:cfg.sdr.primary_center_mhz||154,gain:cfg.sdr.gain||32.8},
+      {id:'1',label:'Secondary',mode:'rtl',center_mhz:cfg.sdr.secondary_center_mhz||151,gain:cfg.sdr.gain||32.8}
+    ];
+  }
   $('listen').value=cfg.status_listen||'';
   $('opus_hz').value=cfg.opus_hz||16000;
   $('preroll').value=cfg.preroll_ms||250;
@@ -236,11 +290,7 @@ function renderEditors(){
   $('htitle').textContent=(cfg.ui_title||'MeshRelay Feeder');
   document.title=(cfg.ui_title||'MeshRelay Feeder');
   $('con_pw').placeholder=cfg.console_password_set?'set — leave blank to keep':'set a console password';
-  const sdr=cfg.sdr||{};
-  $('sdr_mode').value=sdr.mode||'rtl';
-  $('sdr_pri').value=sdr.primary_center_mhz||154.0;
-  $('sdr_sec').value=sdr.secondary_center_mhz||151.0;
-  $('sdr_gain').value=sdr.gain||32.8;
+  $('sdrEditors').innerHTML=cfg.sdr.devices.map((d,i)=>sdrCard(d,i)).join('');
   $('chEditors').innerHTML=(cfg.channels||[]).map((c,i)=>channelCard(c,i)).join('');
   $('srvEditors').innerHTML=(cfg.servers||[]).map((s,i)=>serverCard(s,i)).join('')||'<p class=hint>No servers yet.</p>';
   const withLogo=(cfg.channels||[]).filter(c=>c._logo).length;
@@ -248,6 +298,7 @@ function renderEditors(){
   $('logoEditors').innerHTML=(cfg.channels||[]).map(c=>logoRow(c)).join('')||'<p class=hint>Add a channel before attaching logos.</p>';
   $('s_ch').textContent=(cfg.channels||[]).filter(c=>c.enabled).length+' enabled';
   $('s_srv').textContent=(cfg.servers||[]).filter(s=>s.host).length+' connected configs';
+  $('s_sdr').textContent=cfg.sdr.devices.length+' configured';
   refreshLogos();
   document.querySelectorAll('input,select,textarea').forEach(el=>{
     if(el.dataset.bound) return;
@@ -255,6 +306,23 @@ function renderEditors(){
     el.addEventListener('input',markDirty);
     el.addEventListener('change',markDirty);
   });
+}
+
+function sdrCard(d,i){
+  const present=lastUSB.find(u=>String(u.id)===String(d.id)||String(u.index)===String(d.id));
+  return '<div class=chn data-di="'+i+'">'+
+    '<div class=g>'+
+    '<div><label class=l>ID</label><input data-df=id value="'+esc(d.id)+'"></div>'+
+    '<div><label class=l>Label</label><input data-df=label value="'+esc(d.label||'')+'"></div>'+
+    '<div><label class=l>Serial (optional)</label><input data-df=serial value="'+esc(d.serial||'')+'" placeholder="rtl_airband serial="></div>'+
+    '<div><label class=l>Mode</label><select data-df=mode><option value=rtl '+(d.mode!=='airspy'?'selected':'')+'>RTL-SDR</option><option value=airspy '+(d.mode==='airspy'?'selected':'')+'>Airspy</option></select></div>'+
+    '<div><label class=l>Center MHz</label><input data-df=center_mhz type=number step=0.001 value="'+(d.center_mhz??'')+'"></div>'+
+    '<div><label class=l>Gain</label><input data-df=gain type=number step=0.1 value="'+(d.gain??32.8)+'"></div>'+
+    '</div>'+
+    '<div class=row><span class="bd '+(present?'ok':'warn')+'">'+(present?'USB present':'not on USB')+'</span>'+
+    '<button type=button class=s onclick="removeSDRDevice('+i+')">Remove</button></div>'+
+    (present?'<p class=hint>'+esc(present.name)+'</p>':'')+
+    '</div>';
 }
 
 function logoRow(c){
@@ -265,6 +333,7 @@ function logoRow(c){
     (c._logo?'<button type=button class=s data-logo-del="'+esc(c.id)+'">Remove</button>':'')+'</div>';
 }
 function channelCard(c,i){
+  const did=c.device_id!=null&&c.device_id!==''?c.device_id:String(c.device_index||0);
   return '<div class=chn data-i="'+i+'">'+
     '<div class=g>'+
     '<div class=full><label class=l>Name</label><input data-f=name value="'+esc(c.name)+'"></div>'+
@@ -275,7 +344,7 @@ function channelCard(c,i){
     '<div><label class=l>Tone Hz</label><input data-f=tone_hz type=number step=0.1 value="'+(c.tone_hz??'')+'"></div>'+
     '<div><label class=l>DCS code</label><input data-f=dcs_code value="'+esc(c.dcs_code||'')+'"></div>'+
     '<div><label class=l>PCM listen</label><input data-f=pcm_listen value="'+esc(c.pcm_listen||'')+'"></div>'+
-    '<div><label class=l>Device index</label><input data-f=device_index type=number value="'+(c.device_index||0)+'"></div>'+
+    '<div><label class=l>SDR device</label><select data-f=device_id>'+deviceOptions(did)+'</select></div>'+
     '<div><label class=l>Lat</label><input data-f=lat type=number step=0.0000001 value="'+(c.lat??'')+'"></div>'+
     '<div><label class=l>Lon</label><input data-f=lon type=number step=0.0000001 value="'+(c.lon??'')+'"></div>'+
     '<div class=full><label class=l>Address</label><input data-f=address value="'+esc(c.address||'')+'"></div>'+
@@ -283,7 +352,6 @@ function channelCard(c,i){
     '<div class=row>'+
     '<label class=sw><input type=checkbox data-f=enabled '+(c.enabled?'checked':'')+'><i></i>Enabled</label>'+
     '<label class=sw><input type=checkbox data-f=needs_second_dongle '+(c.needs_second_dongle?'checked':'')+'><i></i>Needs 2nd dongle</label>'+
-    (c.needs_second_dongle&&!c.enabled?'<span class="bd warn">waiting on 2nd SDR</span>':'')+
     '</div></div>';
 }
 
@@ -325,16 +393,22 @@ function readEditors(){
   out.power_min_amps=num($('min_amps').value)||2.5;
   const pw=$('con_pw').value;
   if(pw) out.console_password=pw; else delete out.console_password;
-  out.sdr={mode:$('sdr_mode').value, primary_center_mhz:num($('sdr_pri').value),
-    secondary_center_mhz:num($('sdr_sec').value), gain:num($('sdr_gain').value)};
+  out.sdr={mode:'rtl', devices:[...document.querySelectorAll('#sdrEditors .chn[data-di]')].map(card=>{
+    const get=f=>{const el=card.querySelector('[data-df="'+f+'"]'); return el?el.value:''};
+    return {id:get('id'), label:get('label'), serial:get('serial'), mode:get('mode')||'rtl',
+      center_mhz:num(get('center_mhz')), gain:num(get('gain'))};
+  })};
+  if(out.sdr.devices[0]){ out.sdr.mode=out.sdr.devices[0].mode||'rtl'; out.sdr.primary_center_mhz=out.sdr.devices[0].center_mhz; out.sdr.gain=out.sdr.devices[0].gain; }
+  if(out.sdr.devices[1]) out.sdr.secondary_center_mhz=out.sdr.devices[1].center_mhz;
   out.channels=[...document.querySelectorAll('#chEditors .chn')].map(card=>{
     const get=f=>{const el=card.querySelector('[data-f="'+f+'"]'); if(!el) return null;
       if(el.type==='checkbox') return el.checked; return el.value};
     const lat=get('lat'), lon=get('lon');
+    const did=get('device_id')||'0';
     return {
       id:get('id'), name:get('name'), frequency_mhz:num(get('frequency_mhz')), mode:'NFM',
       tone_type:get('tone_type'), tone_hz:num(get('tone_hz')), dcs_code:get('dcs_code'),
-      pcm_listen:get('pcm_listen'), pcm_rate:16000, device_index:num(get('device_index')),
+      pcm_listen:get('pcm_listen'), pcm_rate:16000, device_id:did, device_index:num(did)||0,
       enabled:!!get('enabled'), needs_second_dongle:!!get('needs_second_dongle'),
       lat: lat===''||lat==null? null: num(lat),
       lon: lon===''||lon==null? null: num(lon),
@@ -369,6 +443,13 @@ function addFeed(si){
   cfg.servers[si].feeds.push({channel_id:ch?ch.id:'', lmr_username:'', lmr_password:''});
   markDirty(); renderEditors();
 }
+function addSDRDevice(){
+  cfg.sdr=cfg.sdr||{}; cfg.sdr.devices=cfg.sdr.devices||[];
+  const n=cfg.sdr.devices.length;
+  cfg.sdr.devices.push({id:String(n), label:'SDR '+n, mode:'rtl', center_mhz:151, gain:32.8});
+  markDirty(); renderEditors();
+}
+function removeSDRDevice(i){cfg.sdr.devices.splice(i,1); markDirty(); renderEditors()}
 
 async function reloadCfg(){
   cfg=await api('/api/config');
@@ -386,8 +467,11 @@ async function refreshStatus(){
   try{
     const [st,sys]=await Promise.all([api('/api/status'), api('/api/system')]);
     $('hver').textContent=sys.version||'dev';
+    lastUSB=sys.sdr_usb||[];
     renderOverview(st,sys);
-    $('sdrList').textContent=(sys.sdr_devices||[]).join('\n')||'No RTL/Airspy seen in lsusb';
+    $('sdrPresent').textContent=lastUSB.length
+      ? ('On USB now: '+lastUSB.map(d=>'#'+d.index+' '+d.name).join(' · '))
+      : 'No RTL/Airspy seen in lsusb';
     const tCls=sys.temp_status==='hot'?'bad':(sys.temp_status==='warm'?'warn':(sys.temp_status==='normal'?'ok':''));
     const tSub=sys.temp_status==='normal'?'in range':(sys.temp_status==='warm'?'warm':(sys.temp_status==='hot'?'above range':'CPU'));
     const pCls=sys.power_status==='low'?'bad':(sys.power_status==='warn'?'warn':(sys.power_status==='ok'?'ok':''));
@@ -400,13 +484,14 @@ async function refreshStatus(){
     const pSub=sys.power_status==='ok'?'enough power':(sys.power_status==='low'?'below minimum':(sys.power_status==='warn'?'was low':'no meter'));
     $('sysMet').innerHTML=
       tile('','Host',sys.hostname||'—',sys.os+'/'+sys.arch)+
-      tile(tCls,'Temp',sys.temp_f?sys.temp_f.toFixed(1)+' °F':'—',tSub)+
+      tile(tCls,'Temp',sys.temp_f?sys.temp_f.toFixed(1)+' °F':'—',tSub,tempBar(sys.temp_f))+
       tile(pCls,'Supply',pVal,pSub)+
       tile('','Disk',sys.disk_free_gb?sys.disk_free_gb.toFixed(1)+' GB free':'—',
         sys.disk_total_gb?sys.disk_total_gb.toFixed(1)+' GB total':'');
     if($('pwrMsg')) $('pwrMsg').textContent=sys.power_detail||'';
+    if($('pwrAdvice')) $('pwrAdvice').textContent=sys.power_advice||'';
     $('s_sys').textContent=sys.version||'';
-    $('s_sdr').textContent=(sys.sdr_devices||[]).length+' device(s)';
+    $('s_sdr').textContent=((cfg&&cfg.sdr&&cfg.sdr.devices)?cfg.sdr.devices.length:0)+' cfg · '+lastUSB.length+' USB';
     if(sys.update_available){
       $('updBanner').className='upd';
       $('updBanner').textContent='Update available: '+sys.local_rev+' → '+sys.remote_rev;

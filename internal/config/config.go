@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -28,13 +29,24 @@ type Config struct {
 
 // SDRConfig describes how rtl_airband should be generated.
 type SDRConfig struct {
-	// Mode: "rtl" (default) or "airspy".
+	// Mode: "rtl" (default) or "airspy" — default for new devices without their own mode.
 	Mode string `json:"mode,omitempty"`
-	// PrimaryCenterMHz is the first dongle tuner center (MHz).
-	PrimaryCenterMHz float64 `json:"primary_center_mhz,omitempty"`
-	// SecondaryCenterMHz is used when a second RTL/Airspy is present.
+	// Devices is one row per physical dongle (preferred).
+	Devices []SDRDevice `json:"devices,omitempty"`
+	// Legacy single-pair fields — migrated into Devices on load.
+	PrimaryCenterMHz   float64 `json:"primary_center_mhz,omitempty"`
 	SecondaryCenterMHz float64 `json:"secondary_center_mhz,omitempty"`
 	Gain               float64 `json:"gain,omitempty"`
+}
+
+// SDRDevice is one tuner stick.
+type SDRDevice struct {
+	ID        string  `json:"id"` // stable key: "0", "1", or USB serial
+	Label     string  `json:"label,omitempty"`
+	Serial    string  `json:"serial,omitempty"`
+	Mode      string  `json:"mode,omitempty"` // rtl | airspy
+	CenterMHz float64 `json:"center_mhz"`
+	Gain      float64 `json:"gain"`
 }
 
 // Channel is one conventional analog receive channel.
@@ -51,7 +63,9 @@ type Channel struct {
 
 	// Enabled controls live capture. False = configured but not demodulated.
 	Enabled bool `json:"enabled"`
-	// DeviceIndex selects which rtl_airband device (0 = primary, 1 = secondary).
+	// DeviceID selects which SDRDevices entry receives this channel.
+	DeviceID string `json:"device_id,omitempty"`
+	// DeviceIndex is the legacy numeric index; migrated into DeviceID on load.
 	DeviceIndex int `json:"device_index,omitempty"`
 	// NeedsSecondDongle marks channels outside the primary RTL span.
 	NeedsSecondDongle bool `json:"needs_second_dongle,omitempty"`
@@ -104,6 +118,15 @@ func Load(path string) (*Config, error) {
 // Save writes the config atomically with mode 0600.
 func Save(path string, c *Config) error {
 	c.applyDefaults()
+	c.SDR.SyncLegacyFields()
+	for i := range c.Channels {
+		ch := &c.Channels[i]
+		if ch.DeviceID != "" {
+			if n, err := strconv.Atoi(ch.DeviceID); err == nil {
+				ch.DeviceIndex = n
+			}
+		}
+	}
 	if err := c.validate(); err != nil {
 		return err
 	}
@@ -134,15 +157,16 @@ func (c *Config) applyDefaults() {
 	if c.SDR.Mode == "" {
 		c.SDR.Mode = "rtl"
 	}
+	if c.SDR.Gain == 0 {
+		c.SDR.Gain = 32.8
+	}
 	if c.SDR.PrimaryCenterMHz == 0 {
 		c.SDR.PrimaryCenterMHz = 154.0
 	}
 	if c.SDR.SecondaryCenterMHz == 0 {
 		c.SDR.SecondaryCenterMHz = 151.0
 	}
-	if c.SDR.Gain == 0 {
-		c.SDR.Gain = 32.8
-	}
+	c.SDR.migrateDevices()
 	if c.PowerMinVolts == 0 {
 		c.PowerMinVolts = 4.80
 	}
@@ -157,9 +181,8 @@ func (c *Config) applyDefaults() {
 		if ch.Mode == "" {
 			ch.Mode = "NFM"
 		}
-		// Default enabled unless explicitly needs a second dongle and device is unset.
-		if !ch.NeedsSecondDongle && ch.PCMListen != "" {
-			// leave Enabled as loaded; first-boot example sets it true
+		if ch.DeviceID == "" {
+			ch.DeviceID = strconv.Itoa(ch.DeviceIndex)
 		}
 	}
 	for i := range c.Servers {
@@ -270,6 +293,66 @@ func (c *Config) ChannelByID(id string) *Channel {
 		}
 	}
 	return nil
+}
+
+func (s *SDRConfig) migrateDevices() {
+	if len(s.Devices) > 0 {
+		for i := range s.Devices {
+			d := &s.Devices[i]
+			if d.ID == "" {
+				d.ID = strconv.Itoa(i)
+			}
+			if d.Mode == "" {
+				d.Mode = s.Mode
+				if d.Mode == "" {
+					d.Mode = "rtl"
+				}
+			}
+			if d.CenterMHz == 0 {
+				if i == 0 {
+					d.CenterMHz = s.PrimaryCenterMHz
+				} else {
+					d.CenterMHz = s.SecondaryCenterMHz
+				}
+			}
+			if d.Gain == 0 {
+				d.Gain = s.Gain
+			}
+			if d.Label == "" {
+				d.Label = "SDR " + d.ID
+			}
+		}
+		return
+	}
+	s.Devices = []SDRDevice{
+		{ID: "0", Label: "Primary", Mode: s.Mode, CenterMHz: s.PrimaryCenterMHz, Gain: s.Gain},
+		{ID: "1", Label: "Secondary", Mode: "rtl", CenterMHz: s.SecondaryCenterMHz, Gain: s.Gain},
+	}
+}
+
+// DeviceByID looks up an SDR device row.
+func (s *SDRConfig) DeviceByID(id string) *SDRDevice {
+	for i := range s.Devices {
+		if s.Devices[i].ID == id {
+			return &s.Devices[i]
+		}
+	}
+	return nil
+}
+
+// SyncLegacyFields copies Devices[0]/1] back into the old primary/secondary fields for older tools.
+func (s *SDRConfig) SyncLegacyFields() {
+	if len(s.Devices) == 0 {
+		return
+	}
+	s.PrimaryCenterMHz = s.Devices[0].CenterMHz
+	s.Gain = s.Devices[0].Gain
+	if s.Devices[0].Mode != "" {
+		s.Mode = s.Devices[0].Mode
+	}
+	if len(s.Devices) > 1 {
+		s.SecondaryCenterMHz = s.Devices[1].CenterMHz
+	}
 }
 
 // PublicView is the console-safe config payload.

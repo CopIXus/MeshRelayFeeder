@@ -27,6 +27,7 @@ type channelRuntime struct {
 	def      config.Channel
 	gate     *audio.ToneGate
 	enc      audio.OpusEncoder
+	mdc      *audio.MDCDecoder
 	sessions []trackedSession
 	pending  []float64
 }
@@ -73,7 +74,7 @@ func (f *Feeder) Run() error {
 		if err != nil {
 			return fmt.Errorf("channel %s opus: %w", ch.ID, err)
 		}
-		rt := &channelRuntime{def: ch, gate: gate, enc: enc}
+		rt := &channelRuntime{def: ch, gate: gate, enc: enc, mdc: audio.NewMDCDecoder(ch.PCMRate)}
 		runtimes[ch.ID] = rt
 	}
 
@@ -124,12 +125,14 @@ func (f *Feeder) Run() error {
 		}
 	}
 
-	// Session online poller.
+	// Session online poller + 1 Hz traffic waterfall samples.
 	f.wg.Add(1)
 	go func() {
 		defer f.wg.Done()
 		t := time.NewTicker(2 * time.Second)
 		defer t.Stop()
+		traffic := time.NewTicker(time.Second)
+		defer traffic.Stop()
 		for {
 			select {
 			case <-f.stopCh:
@@ -140,6 +143,8 @@ func (f *Feeder) Run() error {
 						f.status.SetOnline(s.key, s.client.Online())
 					}
 				}
+			case <-traffic.C:
+				f.status.TickTraffic()
 			}
 		}
 	}()
@@ -258,6 +263,15 @@ func (f *Feeder) runWAVInject(runtimes map[string]*channelRuntime) error {
 func (f *Feeder) handleSamples(rt *channelRuntime, samples []float64) {
 	res := rt.gate.Process(samples)
 	f.status.SetTone(rt.def.ID, res.Open)
+	if rt.mdc != nil && (res.Open || len(res.Transmit) > 0) {
+		src := samples
+		if len(res.Transmit) > 0 {
+			src = res.Transmit
+		}
+		if unit := rt.mdc.Process(src); unit != "" {
+			f.status.NoteUnitID(rt.def.ID, unit)
+		}
+	}
 	if res.EndTalk {
 		for _, s := range rt.sessions {
 			s.client.EndTalk()

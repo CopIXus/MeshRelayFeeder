@@ -180,7 +180,8 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := WriteRTLAirband(s.opts.RTLAirbandPath, &incoming); err != nil {
+	present := presentDeviceIDs()
+	if err := WriteRTLAirbandPresent(s.opts.RTLAirbandPath, &incoming, present); err != nil {
 		s.opts.Logger.Printf("rtl_airband write: %v", err)
 	}
 	_ = exec.Command("systemctl", "restart", "rtl_airband").Run()

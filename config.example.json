@@ -9,6 +9,22 @@
   "power_min_amps": 2.5,
   "sdr": {
     "mode": "rtl",
+    "devices": [
+      {
+        "id": "0",
+        "label": "Primary",
+        "mode": "rtl",
+        "center_mhz": 154.0,
+        "gain": 32.8
+      },
+      {
+        "id": "1",
+        "label": "Secondary",
+        "mode": "rtl",
+        "center_mhz": 151.0,
+        "gain": 32.8
+      }
+    ],
     "primary_center_mhz": 154.0,
     "secondary_center_mhz": 151.0,
     "gain": 32.8
@@ -24,6 +40,7 @@
       "pcm_listen": "127.0.0.1:9101",
       "pcm_rate": 16000,
       "enabled": true,
+      "device_id": "0",
       "device_index": 0,
       "lat": 0,
       "lon": 0,
@@ -39,6 +56,7 @@
       "pcm_listen": "127.0.0.1:9102",
       "pcm_rate": 16000,
       "enabled": true,
+      "device_id": "0",
       "device_index": 0,
       "lat": 0,
       "lon": 0,
@@ -54,6 +72,7 @@
       "pcm_listen": "127.0.0.1:9103",
       "pcm_rate": 16000,
       "enabled": true,
+      "device_id": "0",
       "device_index": 0,
       "lat": 0,
       "lon": 0,
@@ -69,6 +88,7 @@
       "pcm_listen": "127.0.0.1:9104",
       "pcm_rate": 16000,
       "enabled": false,
+      "device_id": "1",
       "device_index": 1,
       "needs_second_dongle": true,
       "lat": 0,
