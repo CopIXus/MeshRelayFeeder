@@ -14,6 +14,46 @@ type StatusSnapshot struct {
 	StartedAt time.Time       `json:"started_at"`
 	Channels  []ChannelStatus `json:"channels"`
 	Sessions  []SessionStatus `json:"sessions"`
+	Digital   DigitalStatus   `json:"digital"`
+	SDRTrunk  any             `json:"sdrtrunk,omitempty"`
+	TAK       any             `json:"tak,omitempty"`
+}
+
+// DigitalStatus is SDRTrunk audio → MeshRelay link health.
+type DigitalStatus struct {
+	Enabled   bool   `json:"enabled"`
+	Linked    bool   `json:"linked"`
+	Addr      string `json:"addr,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	LastTG    string `json:"last_talkgroup,omitempty"`
+	LastRadio string `json:"last_radio_id,omitempty"`
+	LastChan  string `json:"last_channel_id,omitempty"`
+	// Seen is recent talkgroups observed on the digital link (routed or not).
+	Seen []SeenTalkgroup `json:"seen,omitempty"`
+}
+
+// SeenTalkgroup is one talkgroup heard from the decoder.
+type SeenTalkgroup struct {
+	System    string    `json:"system,omitempty"`
+	Talkgroup string    `json:"talkgroup"`
+	RadioID   string    `json:"radio_id,omitempty"`
+	Encrypted bool      `json:"encrypted,omitempty"`
+	Routed    bool      `json:"routed"`
+	Count     uint64    `json:"count"`
+	LastAt    time.Time `json:"last_at"`
+}
+
+// DigitalQuality is per-call decode/send metrics for stutter diagnosis.
+type DigitalQuality struct {
+	WallMS   int64   `json:"wall_ms"`
+	AudioMS  int64   `json:"audio_ms"`
+	FillMS   int64   `json:"fill_ms"`
+	GapMaxMS int64   `json:"gap_max_ms"`
+	Bursts   int     `json:"bursts"`
+	Segments int     `json:"segments"`
+	Frames   int     `json:"frames"`
+	Quality  float64 `json:"quality_pct"`
+	Reason   string  `json:"reason,omitempty"`
 }
 
 // ChannelStatus is per-channel tone / audio state.
@@ -34,6 +74,11 @@ type ChannelStatus struct {
 	LastUnitID        string    `json:"last_unit_id,omitempty"`
 	LastUnitAt        time.Time `json:"last_unit_at,omitempty"`
 	CallText          string    `json:"call_text,omitempty"`
+	LastHeardAt       time.Time `json:"last_heard_at,omitempty"`
+	LastHeardAgeMS    int64     `json:"last_heard_age_ms"`
+	LastError         string    `json:"last_error,omitempty"`
+	// LastQuality is the most recent finished digital call's decode metrics.
+	LastQuality *DigitalQuality `json:"last_quality,omitempty"`
 	// Traffic is 1 Hz samples for the last 10 minutes: 0=no PCM, 1=idle, 2=open.
 	// Stored as []int so JSON stays a number array (Go encodes []uint8 as base64).
 	Traffic []int `json:"traffic,omitempty"`
@@ -41,11 +86,14 @@ type ChannelStatus struct {
 
 // SessionStatus is one MRS1 login.
 type SessionStatus struct {
-	Label   string `json:"label"`
-	Server  string `json:"server"`
-	Channel string `json:"channel_id"`
-	Kind    string `json:"kind"` // lmr | zello
-	Online  bool   `json:"online"`
+	Label     string `json:"label"`
+	Server    string `json:"server"`
+	Channel   string `json:"channel_id"`
+	Kind      string `json:"kind"` // lmr | zello
+	Online    bool   `json:"online"`
+	LastError string `json:"last_error,omitempty"`
+	Sent      uint64 `json:"sent"`
+	Dropped   uint64 `json:"dropped"`
 }
 
 type channelState struct {
@@ -61,6 +109,8 @@ type StatusHub struct {
 	started  time.Time
 	channels map[string]*channelState
 	sessions map[string]*SessionStatus
+	digital  DigitalStatus
+	seenTG   map[string]*SeenTalkgroup
 }
 
 // NewStatusHub creates an empty hub.
@@ -69,6 +119,7 @@ func NewStatusHub() *StatusHub {
 		started:  time.Now().UTC(),
 		channels: map[string]*channelState{},
 		sessions: map[string]*SessionStatus{},
+		seenTG:   map[string]*SeenTalkgroup{},
 	}
 }
 
@@ -121,8 +172,24 @@ func (h *StatusHub) SetTone(id string, open bool) {
 		c.LastCallMS = dur.Milliseconds()
 		c.AirtimeMS += dur.Milliseconds()
 		c.callOpenAt = time.Time{}
+		c.LastUnitID = ""
+		c.CallText = ""
 	}
 	c.ToneOpen = open
+	if open {
+		c.LastHeardAt = now
+	}
+}
+
+// NoteChannelError records the latest UDP/listen failure for an analog channel.
+func (h *StatusHub) NoteChannelError(id, msg string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.channels[id]
+	if !ok {
+		return
+	}
+	c.LastError = msg
 }
 
 // NotePCM records that demodulated PCM arrived.
@@ -158,8 +225,56 @@ func (h *StatusHub) NoteUnitID(id, unit string) {
 	}
 	c.LastUnitID = unit
 	c.LastUnitAt = time.Now().UTC()
+	c.LastHeardAt = c.LastUnitAt
 	if c.ToneOpen {
 		c.CallText = c.Name + " · Unit " + unit
+	}
+}
+
+// ClearUnitID clears stale unit attribution when a call ends.
+func (h *StatusHub) ClearUnitID(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.channels[id]
+	if !ok {
+		return
+	}
+	c.LastUnitID = ""
+	c.CallText = ""
+}
+
+// NoteDigitalQuality stores the last finished digital call metrics.
+func (h *StatusHub) NoteDigitalQuality(id string, q DigitalQuality) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.channels[id]
+	if !ok {
+		return
+	}
+	cp := q
+	c.LastQuality = &cp
+	c.LastHeardAt = time.Now().UTC()
+}
+
+// NoteSeenTalkgroup records a talkgroup observed on the digital link.
+func (h *StatusHub) NoteSeenTalkgroup(system, tg, radio string, encrypted, routed bool) {
+	if tg == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	key := system + "|" + tg
+	s, ok := h.seenTG[key]
+	if !ok {
+		s = &SeenTalkgroup{System: system, Talkgroup: tg}
+		h.seenTG[key] = s
+	}
+	s.Count++
+	s.LastAt = time.Now().UTC()
+	s.Encrypted = encrypted
+	s.Routed = routed
+	if radio != "" {
+		s.RadioID = radio
 	}
 }
 
@@ -169,6 +284,52 @@ func (h *StatusHub) SetOnline(key string, online bool) {
 	defer h.mu.Unlock()
 	if s, ok := h.sessions[key]; ok {
 		s.Online = online
+	}
+}
+
+// SetSessionState updates online flag, last error, and send counters for a session.
+func (h *StatusHub) SetSessionState(key string, online bool, lastErr string, sent, dropped uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s, ok := h.sessions[key]; ok {
+		s.Online = online
+		s.LastError = lastErr
+		s.Sent = sent
+		s.Dropped = dropped
+	}
+}
+
+// SetDigitalEnabled records whether the digital bridge is configured on.
+func (h *StatusHub) SetDigitalEnabled(on bool, addr string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.digital.Enabled = on
+	h.digital.Addr = addr
+	if !on {
+		h.digital.Linked = false
+		h.digital.Detail = "disabled"
+	}
+}
+
+// SetDigitalLink updates RadioTAK audio TCP link state.
+func (h *StatusHub) SetDigitalLink(linked bool, addr, detail string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.digital.Linked = linked
+	if addr != "" {
+		h.digital.Addr = addr
+	}
+	h.digital.Detail = detail
+}
+
+// NoteDigitalTalkgroup records the last talkgroup / radio id seen on the digital path.
+func (h *StatusHub) NoteDigitalTalkgroup(channelID, tg, radio string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.digital.LastChan = channelID
+	h.digital.LastTG = tg
+	if radio != "" {
+		h.digital.LastRadio = radio
 	}
 }
 
@@ -211,9 +372,18 @@ func (h *StatusHub) Snapshot() StatusSnapshot {
 		} else {
 			cp.PCMAgeMS = -1
 		}
+		if !c.LastHeardAt.IsZero() {
+			cp.LastHeardAgeMS = now.Sub(c.LastHeardAt).Milliseconds()
+		} else {
+			cp.LastHeardAgeMS = -1
+		}
 		if c.ToneOpen && !c.callOpenAt.IsZero() {
 			cp.LastCallMS = now.Sub(c.callOpenAt).Milliseconds()
 			cp.AirtimeMS = c.AirtimeMS + cp.LastCallMS
+		}
+		if c.LastQuality != nil {
+			q := *c.LastQuality
+			cp.LastQuality = &q
 		}
 		if len(c.traffic) > 0 {
 			cp.Traffic = append([]int(nil), c.traffic...)
@@ -230,5 +400,16 @@ func (h *StatusHub) Snapshot() StatusSnapshot {
 	sort.Slice(out.Sessions, func(i, j int) bool {
 		return strings.ToLower(out.Sessions[i].Label) < strings.ToLower(out.Sessions[j].Label)
 	})
+	out.Digital = h.digital
+	for _, s := range h.seenTG {
+		cp := *s
+		out.Digital.Seen = append(out.Digital.Seen, cp)
+	}
+	sort.Slice(out.Digital.Seen, func(i, j int) bool {
+		return out.Digital.Seen[i].LastAt.After(out.Digital.Seen[j].LastAt)
+	})
+	if len(out.Digital.Seen) > 32 {
+		out.Digital.Seen = out.Digital.Seen[:32]
+	}
 	return out
 }

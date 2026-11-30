@@ -12,6 +12,7 @@ import (
 // RTLSDR-Airband v7 sends little-endian float32 samples at WAVE_RATE (16 kHz with NFM).
 type UDPPCMReader struct {
 	conn *net.UDPConn
+	buf  []byte
 }
 
 // ListenUDPPCM binds a UDP socket for PCM ingest.
@@ -25,13 +26,17 @@ func ListenUDPPCM(addr string) (*UDPPCMReader, error) {
 		return nil, err
 	}
 	_ = c.SetReadBuffer(1 << 20)
-	return &UDPPCMReader{conn: c}, nil
+	return &UDPPCMReader{conn: c, buf: make([]byte, 65535)}, nil
 }
 
 // ReadFloat reads one datagram and converts it to float64 samples.
 func (r *UDPPCMReader) ReadFloat(timeout time.Duration) ([]float64, error) {
 	_ = r.conn.SetReadDeadline(time.Now().Add(timeout))
-	buf := make([]byte, 65535)
+	buf := r.buf
+	if cap(buf) < 65535 {
+		buf = make([]byte, 65535)
+		r.buf = buf
+	}
 	n, _, err := r.conn.ReadFromUDP(buf)
 	if err != nil {
 		return nil, err

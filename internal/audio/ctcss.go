@@ -23,7 +23,7 @@ type CTCSS struct {
 
 // NewCTCSS builds a detector for toneHz in PCM at sampleRate.
 func NewCTCSS(toneHz float64, sampleRate int) *CTCSS {
-	block := sampleRate / 10 // 100 ms blocks for better selectivity
+	block := sampleRate * 2 / 5 // ~400 ms blocks for neighbor-tone selectivity
 	if block < 320 {
 		block = 320
 	}
@@ -32,8 +32,8 @@ func NewCTCSS(toneHz float64, sampleRate int) *CTCSS {
 		freq:     toneHz,
 		rate:     sampleRate,
 		coeff:    2 * math.Cos(w),
-		thresh:   0.12,
-		hyst:     0.08,
+		thresh:   0.17,
+		hyst:     0.11,
 		needHits: 2,
 		needMiss: 2,
 		block:    block,

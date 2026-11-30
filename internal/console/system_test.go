@@ -19,18 +19,24 @@ func TestClassifyTemp(t *testing.T) {
 }
 
 func TestClassifyPower(t *testing.T) {
-	if status, _ := classifyPower(0, false, 0, false, false, false, false, 4.8, 2.5); status != "unknown" {
+	if status, _ := classifyPower(0, false, 0, false, false, false, false, false, false, 4.8, 2.5); status != "unknown" {
 		t.Fatal(status)
 	}
-	if status, _ := classifyPower(5.1, true, 3.0, true, false, false, true, 4.8, 2.5); status != "ok" {
+	if status, _ := classifyPower(5.1, true, 3.0, true, false, false, false, false, true, 4.8, 2.5); status != "ok" {
 		t.Fatal(status)
 	}
-	status, detail := classifyPower(4.6, true, 1.2, true, true, true, true, 4.8, 2.5)
+	status, detail := classifyPower(4.6, true, 1.2, true, true, true, false, false, true, 4.8, 2.5)
 	if status != "low" || detail == "" {
 		t.Fatalf("%s %s", status, detail)
 	}
-	if status, detail := classifyPower(5.1, true, 0, false, false, true, true, 4.8, 2.5); status != "warn" || detail == "" {
+	if status, detail := classifyPower(5.1, true, 0, false, false, true, false, false, true, 4.8, 2.5); status != "warn" || detail == "" {
 		t.Fatalf("%s %s", status, detail)
+	}
+	if status, detail := classifyPower(5.1, true, 1.0, true, false, false, false, false, true, 4.8, 2.5); status != "warn" || detail == "" {
+		t.Fatalf("low amps alone should warn: %s %s", status, detail)
+	}
+	if status, detail := classifyPower(5.1, true, 3.0, true, false, false, true, true, true, 4.8, 2.5); status != "warn" || detail == "" {
+		t.Fatalf("freq cap bits: %s %s", status, detail)
 	}
 }
 

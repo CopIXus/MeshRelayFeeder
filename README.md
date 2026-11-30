@@ -1,149 +1,163 @@
 # MeshRelayFeeder
 
-Raspberry Pi (or Linux) service that **receives** conventional analog NFM radio via an SDR, gates on CTCSS/DCS, encodes Opus, and logs into [MeshRelayServer](https://github.com/RyanR3/MeshRelayServer) as **LMR gateway** users. MeshRelayServer then carries the audio to MeshRelay phones / ATAK plugins and can publish **radio-tower CoT markers** to a TAK Server for ATAK / WinTAK / iTAK.
+Linux edge service (Raspberry Pi or mini PC) that receives **analog NFM** and **digital LMR** (DMR/P25 via embedded SDRTrunk), gates analog audio on CTCSS/DCS, encodes Opus, and logs into [MeshRelayServer](https://github.com/RyanR3/MeshRelayServer) as **LMR gateway** users. The feeder can also enroll **radio GPS CoT** directly to a TAK Server for allowlisted radio IDs.
 
-This feeder does **not** transmit RF, does **not** speak Zello or CoT itself, and does **not** enroll with TAK. Pins and TAK membership live on MeshRelayServer.
+MeshRelayServer still carries voice to mesh phones / ATAK plugins and can publish agency-wide markers when configured there. This project does **not** transmit RF.
 
-> **Operational note:** Example configs use **placeholder** frequencies and hosts. Put your real channel plan and credentials only in `/etc/meshrelay-feeder/config.json` (gitignored) on the device.
+> **Operational note:** Example configs use placeholders only. Put real channel plans and credentials in `/etc/meshrelay-feeder/config.json` on the device — never commit them.
 
 ## How the system fits together
 
 ```mermaid
 flowchart LR
-  RF[Analog NFM RF] --> SDR[RTL-SDR / Airspy]
-  SDR --> RTL[rtl_airband<br/>NFM demod → PCM/UDP]
-  RTL --> FEED[MeshRelayFeeder<br/>CTCSS/DCS · Opus · MRS1]
-  FEED -->|UDP :5000 LMR gateway| MRS[MeshRelayServer]
-  MRS --> PHONE[MeshRelay app / ATAK plugin]
-  MRS -->|CoT markers + optional audio path| TAK[TAK Server]
+  subgraph analog [Analog path]
+    RFa[Analog NFM RF] --> SDRa[Stick 0 rtl_airband]
+    SDRa --> PCM[PCM UDP]
+    PCM --> GATE[CTCSS/DCS gate]
+    GATE --> OPUS[Opus MRS1]
+  end
+  subgraph digital [Digital path]
+    RFd[DMR/P25 RF] --> SDRd[Stick 1 SDRTrunk]
+    SDRd --> AUDIO[PCM export UDP]
+    AUDIO --> OPUS
+  end
+  OPUS --> MRS[MeshRelayServer]
+  MRS --> PHONE[MeshRelay / ATAK plugin]
+  FEED[MeshRelayFeeder] --> GATE
+  FEED --> SDRd
+  FEED -->|allowlisted radio GPS| TAK[TAK Server]
+  MRS --> TAK
   TAK --> ATAK[ATAK / WinTAK / iTAK]
 ```
 
-### End-to-end path (audio + map)
+### End-to-end (voice + map)
 
 ```mermaid
 sequenceDiagram
-  participant RF as RF channel
-  participant RTL as rtl_airband
+  participant RF as RF
+  participant RTL as rtl_airband / SDRTrunk
   participant F as MeshRelayFeeder
   participant M as MeshRelayServer
   participant T as TAK Server
   participant A as ATAK
 
-  RF->>RTL: NFM carrier
-  RTL->>F: PCM UDP (float32 @ 16 kHz)
-  Note over F: Tone gate opens on CTCSS/DCS match
+  RF->>RTL: carrier / trunked voice
+  RTL->>F: PCM UDP
+  Note over F: Analog: tone gate · Digital: talkgroup routing
   F->>F: Opus encode
-  F->>M: MRS1 audio as LMR gateway user
-  Note over M: Bridge online on LMR channel 100–149
-  M->>T: Show-in-ATAK CoT at configured lat/lon
-  T->>A: Marker visible to users in shared TAK groups
-  M->>A: Optional listen via MeshRelay ATAK plugin / phones
+  F->>M: MRS1 per LMR gateway feed
+  Note over F: Radio GPS CoT for allowlisted IDs
+  F->>T: CoT markers (feeder enrollment)
+  M->>T: Optional agency markers from MRS
+  T->>A: Shared TAK groups
 ```
 
 ### What each piece owns
 
 | Component | Responsibility |
 |-----------|----------------|
-| **SDR + rtl_airband** | Tune, demodulate NFM, stream raw PCM to localhost UDP ports |
-| **MeshRelayFeeder** | Tone gate, Opus encode, keep MRS1 sessions online as LMR gateways |
-| **MeshRelayServer** | Authenticate LMR users, assign bridge channels, relay audio, publish TAK markers when *Show in ATAK* is on |
-| **TAK Server** | Distribute CoT to clients; group membership controls who sees markers |
-| **ATAK** | Display markers / hear audio if the device user shares TAK groups with the MeshRelay dispatch link |
-
-```mermaid
-flowchart TB
-  subgraph edge [Edge — Pi]
-    SDR[SDR]
-    RTL[rtl_airband]
-    CFG["/etc/meshrelay-feeder/config.json"]
-    FEED[meshrelay-feeder]
-    UI[Console :8820]
-    SDR --> RTL --> FEED
-    CFG --> FEED
-    UI --> CFG
-  end
-
-  subgraph server [MeshRelayServer]
-    LMR[LMR bridges<br/>gateway accounts]
-    ATAKPIN[Show in ATAK lat/lon]
-    TAKLINK[Agency TAK enrollment]
-    LMR --- ATAKPIN
-    TAKLINK --- ATAKPIN
-  end
-
-  subgraph tak [TAK]
-    GROUPS[Groups e.g. agency channel]
-    CLIENTS[ATAK clients in those groups]
-    GROUPS --> CLIENTS
-  end
-
-  FEED -->|LMR username/password| LMR
-  ATAKPIN -->|CoT| GROUPS
-```
+| **rtl_airband** | Analog sticks: tune, NFM demod, PCM to localhost UDP |
+| **SDRTrunk (CopIXus fork)** | Digital sticks: trunked decode, audio export to feeder |
+| **MeshRelayFeeder** | Tone gate, Opus, MRS1 sessions, SDR planner, TAK GPS CoT, console |
+| **MeshRelayServer** | LMR bridges, mesh relay, optional agency TAK markers |
+| **TAK Server** | CoT distribution; **feeder** and **agency** enrollments are separate users |
 
 ## Architecture (feeder internals)
 
 ```mermaid
 flowchart TB
-  PCM[UDP PCM listeners<br/>one port per channel] --> GATE[CTCSS / DCS gate<br/>pre-roll + hang]
-  GATE -->|open| OPUS[Opus @ 16 kHz]
-  OPUS --> SESS[MRS1 clients<br/>one per server × feed]
-  SESS --> UDP[UDP to MeshRelayServer :5000]
-  CFG[config.json] --> PCM
-  CFG --> SESS
+  PCM[UDP PCM per analog channel] --> GATE[CTCSS / DCS gate]
+  DIG[SDRTrunk audio UDP] --> ROUTE[talkgroup → channel]
+  GATE --> OPUS[Opus @ 16 kHz]
+  ROUTE --> OPUS
+  OPUS --> SESS[MRS1 clients]
+  SESS --> UDP[MeshRelayServer :5000]
+  PLAN[SDR planner / priorities] --> CFG[config.json]
+  CFG --> PCM
+  CFG --> DIG
+  CFG --> TAKc[TAK client certs + allowlist]
 ```
 
-Per configured **channel** and **MeshRelay server feed**:
+Per **channel** and **MeshRelay server feed**:
 
-1. **LMR gateway** — username/password from a MeshRelayServer LMR bridge. The server pins the mesh channel (typically 100–149) and auto-grants floor for gateway audio.
-2. **Zello inject** *(optional, later)* — separate account on mesh channels 150–199 so MeshRelayServer can bridge to Zello Work. Not required for TAK pins.
+1. **LMR gateway** — username/password from a MeshRelayServer LMR bridge.
+2. **TAK GPS** — Console **TAK Server** card: client cert enrollment (dedicated portal user); **allowlist** of radio unit IDs; feeder speaks CoT for radio position when IDs match.
 
-## MeshRelayServer setup (required for TAK)
+## MeshRelayServer setup (voice pins)
 
-On the MeshRelayServer dashboard (agency that should own the radios):
+On the MeshRelayServer dashboard for the agency that owns the radios:
 
-1. Create one **LMR bridge** per feeder channel (name, gateway username/password).
+1. Create one **LMR bridge** per feeder channel (gateway username/password).
 2. Drag the target **agency** onto each bridge.
-3. Enable **Show in ATAK** and set **lat / lon** (tower or site pin).
-4. Under **Settings → TAK Server** for that agency, enroll against your TAK Server (username/password from TAK Portal). Tick the TAK **groups** that should see markers (for example your public-sector / agency share group).
-5. Confirm each bridge shows *sent to the TAK server* (not “no TAK connection”).
+3. Enable **Show in ATAK** and set **lat / lon** when you want MRS-owned tower pins.
+4. Under **Settings → TAK Server**, enroll the **agency** dispatch user (from TAK Portal) and pick TAK groups.
 
-ATAK devices only see markers if their TAK account shares at least one of those groups with the MeshRelay dispatch enrollment.
+ATAK users see MRS markers only when their TAK account shares groups with that agency enrollment. **Radio GPS CoT from the feeder uses a separate TAK enrollment** configured in the feeder console.
 
-## Install (Raspberry Pi OS 64-bit)
+## Hardware: Pi vs mini PC
+
+| | Raspberry Pi 5 (8 GB) | Mini PC (x86_64, 8+ GB) |
+|--|----------------------|-------------------------|
+| Analog + 1 digital stick | Recommended | Comfortable |
+| Pi 3 / 1 GB | Analog only; SDRTrunk may OOM | — |
+| USB | Official 5.1 V / 2.5 A supply; powered hub for 2+ sticks | Same discipline |
+| Console | `http://<host>:8820/` | Same |
+
+The console **System** card reports temperature, supply telemetry (when available), throttling / undervoltage flags, USB SDR inventory, and **git-based updates** when `/opt/meshrelay-feeder` retains `.git`.
+
+### SDR planner
+
+Use the console to assign sticks (`sdr.devices`), mark channels **digital**, set **priority** channels, and preview whether the plan fits available tuners. Adding sticks updates the plan; missing hardware is skipped when rewriting rtl_airband.
+
+### Stick layout (example)
+
+| Stick | Role | Typical center |
+|-------|------|----------------|
+| **0** | County analog (rtl_airband) | 154.64 MHz |
+| **1** | City DMR (SDRTrunk) | 155.55 MHz |
+| **2** | Rescue analog | 151.22 MHz |
+
+Analog: `device_id` + `pcm_listen`. Digital: `"digital": true` (no `pcm_listen`); managed by embedded SDRTrunk.
+
+## Install
+
+### Base feeder (analog)
 
 ```bash
-# Copy this tree to the Pi, then:
+# Copy or clone this tree on the device, then:
 sudo bash deploy/install.sh
 ```
 
-The install script:
+`install.sh`:
 
-- Installs build deps and [RTLSDR-Airband](https://github.com/rtl-airband/RTLSDR-Airband) if needed  
-- Builds the feeder with `-tags libopus` (CGO + `libopus-dev`)  
-- Seeds `/etc/meshrelay-feeder/config.json` from `config.example.json` with a random **console** password  
-- Enables `meshrelay-feeder` and `rtl_airband` systemd units  
+- Creates system user **`meshrelayfeeder`** (not root), adds `plugdev` / `dialout`
+- Installs build deps and [RTLSDR-Airband](https://github.com/rtl-airband/RTLSDR-Airband) when needed
+- Rsyncs sources **including `.git`** to `/opt/meshrelay-feeder`
+- Builds with `-ldflags "-X main.version=$(git describe …)"`
+- Seeds config and writes `rtl_airband.conf` via **`-write-configs`** (skips digital channels without PCM)
+- udev rules for RTL-SDR / Airspy (`MODE=0660`, `GROUP=plugdev`)
+- Enables `meshrelay-feeder` and `rtl_airband` systemd units
 
-Console UI: `http://<pi-ip>:8820/`
+### Digital decode
 
-Without `-tags libopus`, the binary still speaks MRS1 but Opus frames are silence stubs (useful for login tests only).
+```bash
+sudo bash /opt/meshrelay-feeder/deploy/install-sdrtrunk.sh
+sudo bash /opt/meshrelay-feeder/deploy/jmbe-setup.sh   # JMBE 3.0.0 for DMR voice
+```
+
+`install-sdrtrunk.sh` downloads **only** the CopIXus fork release (no silent upstream fallback). `jmbe-setup.sh` builds/copies JMBE, updates `jmbe-api` when bundled, and seeds headless Java prefs under `/var/lib/meshrelay-feeder`.
+
+Console: **Digital (SDRTrunk)** — enable decoder and talkgroup → MeshRelay routing. Low-RAM tuning hints live under `local/` (not shipped as product docs).
 
 ## Configure
 
-1. Edit `/etc/meshrelay-feeder/config.json` **or** use the console cards: Customization, Channels, MeshRelay servers, SDR, System.  
-   The header name and one logo per channel are set under Customization (logos stay on the device, next to the config). CPU temperature is shown in °F with an in-range / warm / high badge. Supply voltage and current, when the board can measure them, are compared with `power_min_volts` (default 4.80) and `power_min_amps` (default 2.50); an undervoltage flag warns even when a current meter is absent.  
-2. Set each feed’s `lmr_username` / `lmr_password` to match LMR bridges on MeshRelayServer.  
-3. Set `agency` to the MeshRelay agency ID.  
-4. Save — the console rewrites rtl_airband config and restarts services.  
+1. Edit `/etc/meshrelay-feeder/config.json` or use console cards: Customization, Channels, MeshRelay servers, SDR, Digital, TAK, System.
+2. Set each feed’s `lmr_username` / `lmr_password` to match LMR bridges on MeshRelayServer.
+3. Save — the console rewrites rtl_airband and restarts services as needed.
 
-Example shape (placeholders only): see [`config.example.json`](config.example.json) and [`internal/channels/example_channels.json`](internal/channels/example_channels.json).
+**Channel naming (recommended):** `STATE County Discipline` — display `TN Carter Sheriff`, id `tn_carter_sheriff`.
 
-**Channel naming (recommended):** `STATE County Discipline` — display `TN Carter Sheriff`, id `tn_carter_sheriff` (USA implied; omit the word County). Same name on the MeshRelay LMR bridge so ATAK markers match the feeder table.
-
-### One vs two dongles
-
-Configure each stick under `sdr.devices` (center MHz, gain, optional USB serial). Assign channels with `device_id`. Channels far outside the first stick’s span set `needs_second_dongle` and point at the second device. If that stick is missing from USB, rtl_airband is generated without it so the first stick keeps running. A second RTL-SDR needs a solid 5.1 V / 2.5 A supply or a powered USB hub.
+Examples: [`config.example.json`](config.example.json), [`internal/channels/example_channels.json`](internal/channels/example_channels.json).
 
 ## WAV inject (no RF)
 
@@ -158,26 +172,30 @@ Configure each stick under `sdr.devices` (center MHz, gain, optional USB serial)
 go run -tags libopus ./cmd/meshrelay-feeder -config config.json
 ```
 
-Useful to prove MRS1 login and “Online” on an LMR bridge without an SDR.
-
 ## Build / test
 
 ```bash
 go test ./...
-go build -tags libopus -o meshrelay-feeder ./cmd/meshrelay-feeder
+go build -buildvcs=false -tags libopus -ldflags "-X main.version=$(git describe --always --dirty)" -o meshrelay-feeder ./cmd/meshrelay-feeder
 ```
 
-Includes MeshRelayServer MRS1 test vectors in `testdata/mrs1_vectors.json`.
+Write rtl_airband only:
+
+```bash
+./meshrelay-feeder -config /etc/meshrelay-feeder/config.json -rtl-airband-conf /etc/rtl_airband/rtl_airband.conf -write-configs
+```
+
+Without `-tags libopus`, MRS1 login still works but Opus payloads are silence stubs.
 
 ## Security
 
-- Never commit real frequencies, site addresses, MeshRelay/TAK usernames, or passwords.  
-- `config.json` is gitignored; examples use `CHANGE_ME` / `example.org`.  
-- Console password is hashed in the running process path via the web UI login cookie; protect `:8820` on the LAN.  
-- LMR gateway passwords are stored on the Pi for outbound MRS1 auth — treat the device as a credential host.
+- Never commit real frequencies, credentials, or TAK client material.
+- `config.json` stays on the device; examples use `CHANGE_ME`.
+- Protect console `:8820` on the LAN; password is set on first install.
+- Device-local helpers and Pi one-offs: [`local/README.md`](local/README.md) (gitignored patterns — do not commit secrets from there either).
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
 
-MeshRelayServer is AGPL-3.0. This repository reimplements the published MRS1 wire format and does not vendor that server’s source. rtl_airband / RTLSDR-Airband are separate projects with their own licenses.
+MeshRelayServer is AGPL-3.0. This repository reimplements the published MRS1 wire format. rtl_airband and SDRTrunk are separate projects with their own licenses.

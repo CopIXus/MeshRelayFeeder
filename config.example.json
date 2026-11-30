@@ -12,26 +12,51 @@
     "devices": [
       {
         "id": "0",
-        "label": "Primary",
+        "label": "Agency analog",
         "mode": "rtl",
-        "center_mhz": 154.0,
+        "center_mhz": 154.000,
         "gain": 32.8
       },
       {
         "id": "1",
-        "label": "Secondary",
+        "label": "City DMR (SDRTrunk)",
         "mode": "rtl",
-        "center_mhz": 151.0,
+        "center_mhz": 154.500,
         "gain": 32.8
       }
     ],
-    "primary_center_mhz": 154.0,
-    "secondary_center_mhz": 151.0,
+    "primary_center_mhz": 154.000,
+    "secondary_center_mhz": 154.500,
     "gain": 32.8
+  },
+  "sdrtrunk": {
+    "enabled": true,
+    "auto_start": false,
+    "data_dir": "/var/lib/meshrelay-feeder"
+  },
+  "digital": {
+    "enabled": true,
+    "audio_host": "127.0.0.1",
+    "audio_port": 29502,
+    "routes": [
+      { "talkgroup": "1", "channel_id": "city_police", "label": "City Police Dispatch" },
+      { "talkgroup": "4", "channel_id": "city_fire", "label": "City Fire Dispatch" }
+    ]
+  },
+  "tak": {
+    "enabled": false,
+    "host": "tak.example.org",
+    "port": 8089,
+    "cert_file": "/var/lib/meshrelay-feeder/tak/cert.pem",
+    "key_file": "/var/lib/meshrelay-feeder/tak/key.pem",
+    "ca_file": "/var/lib/meshrelay-feeder/tak/ca.pem",
+    "callsign": "AGENCY1",
+    "system_id": "example-system",
+    "allowlist": []
   },
   "channels": [
     {
-      "id": "dispatch",
+      "id": "agency_dispatch",
       "name": "Agency Dispatch",
       "frequency_mhz": 154.000,
       "mode": "NFM",
@@ -47,7 +72,7 @@
       "address": ""
     },
     {
-      "id": "fire",
+      "id": "agency_fire",
       "name": "Agency Fire",
       "frequency_mhz": 154.500,
       "mode": "NFM",
@@ -63,7 +88,7 @@
       "address": ""
     },
     {
-      "id": "ops",
+      "id": "agency_ops",
       "name": "Agency Ops",
       "frequency_mhz": 153.500,
       "mode": "NFM",
@@ -79,7 +104,7 @@
       "address": ""
     },
     {
-      "id": "rescue",
+      "id": "agency_rescue",
       "name": "Agency Rescue",
       "frequency_mhz": 151.000,
       "mode": "NFM",
@@ -88,9 +113,41 @@
       "pcm_listen": "127.0.0.1:9104",
       "pcm_rate": 16000,
       "enabled": false,
+      "device_id": "2",
+      "device_index": 2,
+      "needs_second_dongle": true,
+      "lat": 0,
+      "lon": 0,
+      "address": ""
+    },
+    {
+      "id": "city_police",
+      "name": "City Police",
+      "frequency_mhz": 154.500,
+      "mode": "NFM",
+      "tone_type": "none",
+      "pcm_listen": "",
+      "pcm_rate": 16000,
+      "enabled": true,
+      "digital": true,
       "device_id": "1",
       "device_index": 1,
-      "needs_second_dongle": true,
+      "lat": 0,
+      "lon": 0,
+      "address": ""
+    },
+    {
+      "id": "city_fire",
+      "name": "City Fire",
+      "frequency_mhz": 154.500,
+      "mode": "NFM",
+      "tone_type": "none",
+      "pcm_listen": "",
+      "pcm_rate": 16000,
+      "enabled": true,
+      "digital": true,
+      "device_id": "1",
+      "device_index": 1,
       "lat": 0,
       "lon": 0,
       "address": ""
@@ -103,9 +160,12 @@
       "port": 5000,
       "agency": "your-agency-id",
       "feeds": [
-        { "channel_id": "dispatch", "lmr_username": "feeder-dispatch", "lmr_password": "CHANGE_ME" },
-        { "channel_id": "fire", "lmr_username": "feeder-fire", "lmr_password": "CHANGE_ME" },
-        { "channel_id": "ops", "lmr_username": "feeder-ops", "lmr_password": "CHANGE_ME" }
+        { "channel_id": "agency_dispatch", "lmr_username": "feeder-dispatch", "lmr_password": "CHANGE_ME" },
+        { "channel_id": "agency_fire", "lmr_username": "feeder-fire", "lmr_password": "CHANGE_ME" },
+        { "channel_id": "agency_ops", "lmr_username": "feeder-ops", "lmr_password": "CHANGE_ME" },
+        { "channel_id": "agency_rescue", "lmr_username": "feeder-rescue", "lmr_password": "CHANGE_ME" },
+        { "channel_id": "city_police", "lmr_username": "feeder-pd", "lmr_password": "CHANGE_ME" },
+        { "channel_id": "city_fire", "lmr_username": "feeder-city-fire", "lmr_password": "CHANGE_ME" }
       ]
     }
   ]

@@ -10,13 +10,20 @@ import (
 	"github.com/CopIXus/MeshRelayFeeder/internal/audio"
 	"github.com/CopIXus/MeshRelayFeeder/internal/config"
 	"github.com/CopIXus/MeshRelayFeeder/internal/mrs1"
+	"github.com/CopIXus/MeshRelayFeeder/internal/sdrtrunk"
+	"github.com/CopIXus/MeshRelayFeeder/internal/tak"
 )
 
-// Feeder owns capture, gating, encoding, and MeshRelay sessions.
+// Feeder owns capture, gating, encoding, MeshRelay sessions, and optional SDRTrunk/TAK.
 type Feeder struct {
+	mu     sync.RWMutex
 	cfg    *config.Config
 	log    *log.Logger
 	status *StatusHub
+
+	sdrtrunk *sdrtrunk.Manager
+	tak     *tak.Client
+	geo     *tak.GeoListener
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
@@ -27,7 +34,6 @@ type channelRuntime struct {
 	def      config.Channel
 	gate     *audio.ToneGate
 	enc      audio.OpusEncoder
-	mdc      *audio.MDCDecoder
 	sessions []trackedSession
 	pending  []float64
 }
@@ -42,19 +48,50 @@ func New(cfg *config.Config, lg *log.Logger) *Feeder {
 	if lg == nil {
 		lg = log.Default()
 	}
-	return &Feeder{
-		cfg:    cfg,
-		log:    lg,
-		status: NewStatusHub(),
-		stopCh: make(chan struct{}),
+	st := &sdrtrunk.Manager{
+		DataDir: cfg.SDRTrunk.DataDir,
+		Log:     lg,
 	}
+	st.SetRadioSystems(cfg.Systems)
+	st.SetTunerReceivers(cfg.Receivers)
+	f := &Feeder{
+		cfg:      cfg,
+		log:      lg,
+		status:   NewStatusHub(),
+		stopCh:   make(chan struct{}),
+		sdrtrunk: st,
+	}
+	f.tak = tak.NewClient(tak.Config{
+		Enabled:   cfg.TAK.Enabled,
+		Host:      cfg.TAK.Host,
+		Port:      cfg.TAK.Port,
+		CertFile:  cfg.TAK.CertFile,
+		KeyFile:   cfg.TAK.KeyFile,
+		CAFile:    cfg.TAK.CAFile,
+		Insecure:  cfg.TAK.Insecure,
+		Allowlist: append([]string(nil), cfg.TAK.Allowlist...),
+		Callsign:  cfg.TAK.Callsign,
+		SystemID:  cfg.TAK.SystemID,
+	}, lg)
+	f.geo = &tak.GeoListener{Addr: "127.0.0.1:29500", Client: f.tak, Log: lg}
+	return f
 }
 
 // Status returns the live status hub for the console.
 func (f *Feeder) Status() *StatusHub { return f.status }
 
 // Config returns the active config.
-func (f *Feeder) Config() *config.Config { return f.cfg }
+func (f *Feeder) Config() *config.Config {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.cfg
+}
+
+// SDRTrunk returns the embedded decoder manager.
+func (f *Feeder) SDRTrunk() *sdrtrunk.Manager { return f.sdrtrunk }
+
+// TAK returns the TAK GPS client.
+func (f *Feeder) TAK() *tak.Client { return f.tak }
 
 // Run starts sessions and capture loops until Stop.
 func (f *Feeder) Run() error {
@@ -66,17 +103,23 @@ func (f *Feeder) Run() error {
 		if !ch.Enabled {
 			continue
 		}
-		gate, err := audio.NewGateForChannel(ch.ToneType, ch.ToneHz, ch.DCSCode, ch.PCMRate, f.cfg.PreRoll(), f.cfg.Hang())
-		if err != nil {
-			return fmt.Errorf("channel %s gate: %w", ch.ID, err)
-		}
 		enc, err := audio.NewOpusEncoder(opusHz)
 		if err != nil {
 			return fmt.Errorf("channel %s opus: %w", ch.ID, err)
 		}
-		rt := &channelRuntime{def: ch, gate: gate, enc: enc, mdc: audio.NewMDCDecoder(ch.PCMRate)}
+		rt := &channelRuntime{def: ch, enc: enc}
+		if !ch.Digital {
+			gate, gerr := audio.NewGateForChannel(ch.ToneType, ch.ToneHz, ch.DCSCode, ch.PCMRate, f.cfg.PreRoll(), f.cfg.Hang())
+			if gerr != nil {
+				return fmt.Errorf("channel %s gate: %w", ch.ID, gerr)
+			}
+			rt.gate = gate
+		}
 		runtimes[ch.ID] = rt
 	}
+
+	digAddr := fmt.Sprintf("%s:%d", f.cfg.Digital.AudioHost, f.cfg.Digital.AudioPort)
+	f.status.SetDigitalEnabled(f.cfg.Digital.Enabled, digAddr)
 
 	// Build MeshRelay sessions per server/feed.
 	for _, srv := range f.cfg.ActiveServers() {
@@ -140,7 +183,13 @@ func (f *Feeder) Run() error {
 			case <-t.C:
 				for _, rt := range runtimes {
 					for _, s := range rt.sessions {
-						f.status.SetOnline(s.key, s.client.Online())
+						f.status.SetSessionState(
+							s.key,
+							s.client.Online(),
+							s.client.LastError(),
+							s.client.Sent(),
+							s.client.Dropped(),
+						)
 					}
 				}
 			case <-traffic.C:
@@ -157,8 +206,11 @@ func (f *Feeder) Run() error {
 		return err
 	}
 
-	// Live UDP capture per channel.
+	// Live UDP capture per analog channel.
 	for id, rt := range runtimes {
+		if rt.def.Digital {
+			continue
+		}
 		id, rt := id, rt
 		f.wg.Add(1)
 		go func() {
@@ -169,7 +221,46 @@ func (f *Feeder) Run() error {
 		}()
 	}
 
+	if f.cfg.Digital.Enabled {
+		f.wg.Add(1)
+		go func() {
+			defer f.wg.Done()
+			f.runDigitalBridge(runtimes)
+		}()
+	}
+
+	if f.cfg.TAK.Enabled {
+		f.tak.Start()
+		f.geo.Start()
+	}
+	if f.cfg.SDRTrunk.Enabled && f.cfg.SDRTrunk.AutoStart {
+		playlist := sdrtrunk.SystemsFromConfig(f.cfg.Systems)
+		if len(playlist) == 0 {
+			f.log.Printf("sdrtrunk: no systems in config, using default playlist")
+			playlist = sdrtrunk.ResolvePlaylistSystems(f.cfg.Systems)
+		}
+		if err := f.sdrtrunk.EnsureLayout(playlist); err != nil {
+			f.log.Printf("sdrtrunk layout: %v", err)
+		}
+		if err := f.sdrtrunk.Start(); err != nil {
+			f.log.Printf("sdrtrunk start: %v (install with deploy/install-sdrtrunk.sh)", err)
+		}
+	}
+
+	f.wg.Add(1)
+	go func() {
+		defer f.wg.Done()
+		f.runUSBReplan()
+	}()
+
 	<-f.stopCh
+	f.sdrtrunk.Stop()
+	if f.geo != nil {
+		f.geo.Stop()
+	}
+	if f.tak != nil {
+		f.tak.Stop()
+	}
 	f.wg.Wait()
 	f.shutdown(runtimes)
 	return nil
@@ -194,12 +285,11 @@ func (f *Feeder) shutdown(runtimes map[string]*channelRuntime) {
 }
 
 func (f *Feeder) runChannelUDP(id string, rt *channelRuntime) error {
-	r, err := audio.ListenUDPPCM(rt.def.PCMListen)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	f.log.Printf("channel %s listening for PCM on %s", id, rt.def.PCMListen)
+	const (
+		minBackoff = time.Second
+		maxBackoff = 30 * time.Second
+	)
+	backoff := minBackoff
 
 	for {
 		select {
@@ -207,18 +297,59 @@ func (f *Feeder) runChannelUDP(id string, rt *channelRuntime) error {
 			return nil
 		default:
 		}
-		samples, err := r.ReadFloat(2 * time.Second)
+
+		r, err := audio.ListenUDPPCM(rt.def.PCMListen)
 		if err != nil {
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				continue
+			msg := err.Error()
+			f.log.Printf("channel %s bind %s: %v", id, rt.def.PCMListen, err)
+			f.status.NoteChannelError(id, msg)
+			select {
+			case <-f.stopCh:
+				return nil
+			case <-time.After(backoff):
 			}
-			return err
-		}
-		if len(samples) == 0 {
+			backoff *= 2
+			if backoff > maxBackoff {
+				backoff = maxBackoff
+			}
 			continue
 		}
-		f.status.NotePCM(id, len(samples)*2)
-		f.handleSamples(rt, samples)
+		backoff = minBackoff
+		f.log.Printf("channel %s listening for PCM on %s", id, rt.def.PCMListen)
+
+		for {
+			select {
+			case <-f.stopCh:
+				_ = r.Close()
+				return nil
+			default:
+			}
+			samples, err := r.ReadFloat(2 * time.Second)
+			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					continue
+				}
+				msg := err.Error()
+				f.log.Printf("channel %s read error: %v", id, err)
+				f.status.NoteChannelError(id, msg)
+				_ = r.Close()
+				select {
+				case <-f.stopCh:
+					return nil
+				case <-time.After(backoff):
+				}
+				backoff *= 2
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+				break
+			}
+			if len(samples) == 0 {
+				continue
+			}
+			f.status.NotePCM(id, len(samples)*2)
+			f.handleSamples(rt, samples)
+		}
 	}
 }
 
@@ -263,15 +394,6 @@ func (f *Feeder) runWAVInject(runtimes map[string]*channelRuntime) error {
 func (f *Feeder) handleSamples(rt *channelRuntime, samples []float64) {
 	res := rt.gate.Process(samples)
 	f.status.SetTone(rt.def.ID, res.Open)
-	if rt.mdc != nil && (res.Open || len(res.Transmit) > 0) {
-		src := samples
-		if len(res.Transmit) > 0 {
-			src = res.Transmit
-		}
-		if unit := rt.mdc.Process(src); unit != "" {
-			f.status.NoteUnitID(rt.def.ID, unit)
-		}
-	}
 	if res.EndTalk {
 		for _, s := range rt.sessions {
 			s.client.EndTalk()

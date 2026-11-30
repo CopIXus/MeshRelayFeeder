@@ -27,26 +27,3 @@ func FloatToInt16LE(samples []float64) []byte {
 	}
 	return out
 }
-
-// ResampleLinear resamples mono float PCM from fromRate to toRate.
-func ResampleLinear(in []float64, fromRate, toRate int) []float64 {
-	if fromRate == toRate || len(in) == 0 {
-		return append([]float64(nil), in...)
-	}
-	outLen := len(in) * toRate / fromRate
-	if outLen < 1 {
-		outLen = 1
-	}
-	out := make([]float64, outLen)
-	for i := range out {
-		src := float64(i) * float64(fromRate) / float64(toRate)
-		j := int(src)
-		frac := src - float64(j)
-		if j >= len(in)-1 {
-			out[i] = in[len(in)-1]
-			continue
-		}
-		out[i] = in[j]*(1-frac) + in[j+1]*frac
-	}
-	return out
-}

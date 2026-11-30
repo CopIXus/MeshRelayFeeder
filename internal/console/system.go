@@ -11,6 +11,9 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/CopIXus/MeshRelayFeeder/internal/usb"
 )
 
 // SysInfo is shown on the System card.
@@ -52,14 +55,14 @@ type SDRUSBInfo struct {
 	Serial string `json:"serial,omitempty"`
 }
 
-func collectSysInfo(installDir string) SysInfo {
+func collectSysInfo(installDir, buildVersion string) SysInfo {
 	host, _ := os.Hostname()
 	info := SysInfo{
 		Hostname:  host,
 		OS:        runtime.GOOS,
 		Arch:      runtime.GOARCH,
 		GoVersion: runtime.Version(),
-		Version:   versionString(installDir),
+		Version:   versionString(installDir, buildVersion),
 	}
 	info.TempC = readTempC()
 	info.TempF, info.TempStatus = classifyTempC(info.TempC)
@@ -73,12 +76,20 @@ func collectSysInfo(installDir string) SysInfo {
 	return info
 }
 
-func versionString(dir string) string {
-	out, err := exec.Command("git", "-C", dir, "describe", "--tags", "--always", "--dirty").Output()
-	if err != nil {
-		return "dev"
+func versionString(dir, embedded string) string {
+	if embedded != "" && embedded != "dev" {
+		return embedded
 	}
-	return strings.TrimSpace(string(out))
+	out, err := exec.Command("git", "-C", dir, "describe", "--tags", "--always", "--dirty").Output()
+	if err == nil {
+		if s := strings.TrimSpace(string(out)); s != "" {
+			return s
+		}
+	}
+	if embedded != "" {
+		return embedded
+	}
+	return "dev"
 }
 
 func readTempC() float64 {
@@ -121,6 +132,23 @@ func listUSBSDR() []string {
 }
 
 func listUSBSDRInfo() []SDRUSBInfo {
+	devs, err := usb.ListSDR()
+	if err == nil && len(devs) > 0 {
+		out := make([]SDRUSBInfo, 0, len(devs))
+		for _, d := range devs {
+			id := d.Serial
+			if id == "" {
+				id = strconv.Itoa(d.Index)
+			}
+			out = append(out, SDRUSBInfo{
+				Index:  d.Index,
+				ID:     id,
+				Name:   d.Name,
+				Serial: d.Serial,
+			})
+		}
+		return out
+	}
 	out, err := exec.Command("lsusb").Output()
 	if err != nil {
 		return nil
@@ -159,10 +187,10 @@ func gitState(dir string) (hasRemote bool, remoteURL, local, remote string, upda
 	}
 	urlOut, err := exec.Command("git", "-C", dir, "remote", "get-url", "origin").Output()
 	if err != nil {
-		return false, "", versionString(dir), "", false
+		return false, "", versionString(dir, ""), "", false
 	}
 	remoteURL = strings.TrimSpace(string(urlOut))
-	local = versionString(dir)
+	local = versionString(dir, "")
 	_ = exec.Command("git", "-C", dir, "fetch", "--quiet", "origin").Run()
 	branchOut, _ := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD").Output()
 	branch := strings.TrimSpace(string(branchOut))
@@ -216,12 +244,13 @@ func classifyTempC(c float64) (f float64, status string) {
 }
 
 // classifyPower reports whether the supply is inside the configured floors.
-// readable is true when the under-voltage flag was actually read.
-func classifyPower(volts float64, voltsKnown bool, amps float64, ampsKnown bool, underNow, underPast, readable bool, minV, minA float64) (status, detail string) {
+// readable is true when PMIC / throttling telemetry was read from the board.
+func classifyPower(volts float64, voltsKnown bool, amps float64, ampsKnown bool, underNow, underPast, freqCapNow, freqCapPast, readable bool, minV, minA float64) (status, detail string) {
 	if !readable && !voltsKnown && !ampsKnown {
 		return "unknown", "no supply telemetry on this board"
 	}
 	var reasons []string
+	var warns []string
 	low := false
 	if underNow {
 		low = true
@@ -231,16 +260,31 @@ func classifyPower(volts float64, voltsKnown bool, amps float64, ampsKnown bool,
 		low = true
 		reasons = append(reasons, fmt.Sprintf("%.2f V is below %.2f V", volts, minV))
 	}
+	voltStress := underNow || (voltsKnown && volts < minV)
 	if ampsKnown && amps < minA {
-		low = true
-		reasons = append(reasons, fmt.Sprintf("%.2f A is below %.2f A", amps, minA))
+		msg := fmt.Sprintf("%.2f A is below %.2f A", amps, minA)
+		if voltStress {
+			low = true
+			reasons = append(reasons, msg)
+		} else {
+			warns = append(warns, msg+" (headroom only — undervoltage flag is clear)")
+		}
+	}
+	if freqCapNow {
+		warns = append(warns, "ARM frequency capped now (throttled=0x2)")
+	}
+	if freqCapPast {
+		warns = append(warns, "ARM frequency capping occurred since boot (throttled=0x20000)")
 	}
 	if low {
 		reasons = append(reasons, "a second SDR often fails to start when the 5 V rail sags — use the Pi's rated supply or a powered USB hub")
 		return "low", strings.Join(reasons, "; ")
 	}
 	if underPast {
-		return "warn", "undervoltage occurred since boot"
+		warns = append(warns, "undervoltage occurred since boot")
+	}
+	if len(warns) > 0 {
+		return "warn", strings.Join(warns, "; ")
 	}
 	return "ok", ""
 }
@@ -251,19 +295,21 @@ var (
 	reThr  = regexp.MustCompile(`(?i)throttled=(0x[0-9a-f]+)`)
 )
 
-func readSupply() (volts, amps float64, voltsKnown, ampsKnown, underNow, underPast, readable bool) {
+func readSupply() (volts, amps float64, voltsKnown, ampsKnown, underNow, underPast, freqCapNow, freqCapPast, readable bool) {
 	if out, err := exec.Command("vcgencmd", "get_throttled").Output(); err == nil {
 		if m := reThr.FindStringSubmatch(string(out)); m != nil {
 			if v, err := strconv.ParseUint(m[1], 0, 32); err == nil {
 				readable = true
 				underNow = v&0x1 != 0
+				freqCapNow = v&0x2 != 0
 				underPast = v&0x10000 != 0
+				freqCapPast = v&0x20000 != 0
 			}
 		}
 	}
 	out, err := exec.Command("vcgencmd", "pmic_read_adc").Output()
 	if err != nil {
-		return volts, amps, voltsKnown, ampsKnown, underNow, underPast, readable
+		return volts, amps, voltsKnown, ampsKnown, underNow, underPast, freqCapNow, freqCapPast, readable
 	}
 	text := string(out)
 	if m := reVolt.FindStringSubmatch(text); m != nil {
@@ -276,16 +322,16 @@ func readSupply() (volts, amps float64, voltsKnown, ampsKnown, underNow, underPa
 			amps, ampsKnown = v, true
 		}
 	}
-	return volts, amps, voltsKnown, ampsKnown, underNow, underPast, readable
+	return volts, amps, voltsKnown, ampsKnown, underNow, underPast, freqCapNow, freqCapPast, readable
 }
 
 func annotatePower(info SysInfo, minV, minA float64) SysInfo {
-	v, a, vk, ak, uv, uvp, ok := readSupply()
+	v, a, vk, ak, uv, uvp, fcn, fcp, ok := readSupply()
 	info.Volts, info.Amps = v, a
 	info.VoltsKnown, info.AmpsKnown = vk, ak
 	info.UnderVoltage = uv
 	info.UnderVoltageOccurred = uvp
-	info.PowerStatus, info.PowerDetail = classifyPower(v, vk, a, ak, uv, uvp, ok, minV, minA)
+	info.PowerStatus, info.PowerDetail = classifyPower(v, vk, a, ak, uv, uvp, fcn, fcp, ok, minV, minA)
 	return info
 }
 
@@ -294,19 +340,24 @@ func installUpdate(dir string) updateResult {
 	if !has {
 		return updateResult{OK: false, Message: "no git remote configured"}
 	}
-	cmds := [][]string{
-		{"git", "-C", dir, "pull", "--ff-only"},
-		{"go", "build", "-tags", "libopus", "-o", filepath.Join(dir, "meshrelay-feeder"), "./cmd/meshrelay-feeder"},
+	cmd := exec.Command("git", "-C", dir, "pull", "--ff-only")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return updateResult{OK: false, Message: fmt.Sprintf("%v: %s", err, strings.TrimSpace(string(out)))}
 	}
-	for _, c := range cmds {
-		cmd := exec.Command(c[0], c[1:]...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=1")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return updateResult{OK: false, Message: fmt.Sprintf("%v: %s", err, strings.TrimSpace(string(out)))}
-		}
+	ver := versionString(dir, "")
+	ldflags := fmt.Sprintf("-X main.version=%s", ver)
+	build := exec.Command("go", "build", "-buildvcs=false", "-tags", "libopus",
+		"-ldflags", ldflags, "-o", filepath.Join(dir, "meshrelay-feeder"), "./cmd/meshrelay-feeder")
+	build.Dir = dir
+	build.Env = append(os.Environ(), "CGO_ENABLED=1")
+	out, err = build.CombinedOutput()
+	if err != nil {
+		return updateResult{OK: false, Message: fmt.Sprintf("%v: %s", err, strings.TrimSpace(string(out)))}
 	}
-	_ = exec.Command("systemctl", "restart", "meshrelay-feeder").Run()
-	return updateResult{OK: true, Message: "updated and restarted"}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = exec.Command("systemctl", "restart", "meshrelay-feeder").Run()
+	}()
+	return updateResult{OK: true, Message: fmt.Sprintf("updated (%s); restarting feeder", ver)}
 }

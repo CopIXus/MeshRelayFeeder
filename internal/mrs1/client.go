@@ -63,6 +63,11 @@ type Client struct {
 
 	stopCh chan struct{}
 	wg     sync.WaitGroup
+
+	sentFrames    atomic.Uint64
+	droppedFrames atomic.Uint64
+	lastErrMu     sync.Mutex
+	lastErr       string
 }
 
 // NewClient creates a disconnected client.
@@ -76,6 +81,28 @@ func NewClient(cfg SessionConfig) *Client {
 
 // Online reports whether the secure session is established.
 func (c *Client) Online() bool { return c.online.Load() }
+
+// Sent returns Opus frames successfully sent.
+func (c *Client) Sent() uint64 { return c.sentFrames.Load() }
+
+// Dropped returns Opus frames dropped (offline or send failure).
+func (c *Client) Dropped() uint64 { return c.droppedFrames.Load() }
+
+// LastError returns the most recent client or send error.
+func (c *Client) LastError() string {
+	c.lastErrMu.Lock()
+	defer c.lastErrMu.Unlock()
+	return c.lastErr
+}
+
+func (c *Client) setLastError(msg string) {
+	if msg == "" {
+		return
+	}
+	c.lastErrMu.Lock()
+	c.lastErr = msg
+	c.lastErrMu.Unlock()
+}
 
 // Label returns the human label for status.
 func (c *Client) Label() string {
@@ -101,6 +128,9 @@ func (c *Client) Stop() {
 	default:
 		close(c.stopCh)
 	}
+	if c.Online() {
+		_ = c.sendInner(LeavePacket())
+	}
 	c.mu.Lock()
 	if c.conn != nil {
 		_ = c.conn.Close()
@@ -118,32 +148,38 @@ func (c *Client) run() {
 			return
 		default:
 		}
-		err := c.connectOnce()
+		established, err := c.connectOnce()
 		c.online.Store(false)
 		c.floorOn.Store(false)
 		if err != nil {
 			c.log.Printf("mrs1 %s: %v", c.Label(), err)
+			c.setLastError(err.Error())
+		}
+		if established {
+			backoff = reconnectMin
 		}
 		select {
 		case <-c.stopCh:
 			return
 		case <-time.After(backoff):
 		}
-		backoff *= 2
-		if backoff > reconnectMax {
-			backoff = reconnectMax
+		if !established {
+			backoff *= 2
+			if backoff > reconnectMax {
+				backoff = reconnectMax
+			}
 		}
 	}
 }
 
-func (c *Client) connectOnce() error {
+func (c *Client) connectOnce() (established bool, err error) {
 	addr, err := net.ResolveUDPAddr("udp", fmt.Sprintf("%s:%d", c.cfg.Host, c.cfg.Port))
 	if err != nil {
-		return err
+		return false, err
 	}
 	conn, err := net.DialUDP("udp", nil, addr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	c.mu.Lock()
 	c.conn = conn
@@ -159,16 +195,15 @@ func (c *Client) connectOnce() error {
 	}()
 
 	if err := c.handshake(conn); err != nil {
-		return err
+		return false, err
 	}
+	established = true
 	c.online.Store(true)
-	backoffReset := true
-	_ = backoffReset
 
 	if c.cfg.Channel > 0 || c.cfg.ForceJoin {
 		ch := c.cfg.Channel
 		if err := c.sendInner(JoinPacket(c.cfg.Username, ch)); err != nil {
-			return err
+			return established, err
 		}
 	}
 
@@ -198,15 +233,15 @@ func (c *Client) connectOnce() error {
 		select {
 		case <-c.stopCh:
 			_ = c.sendInner(LeavePacket())
-			return nil
+			return established, nil
 		case err := <-errCh:
 			if err == nil {
-				return nil
+				return established, nil
 			}
-			return err
+			return established, err
 		case <-hb.C:
 			if err := c.sendInner(HeartbeatPacket(c.cfg.Username)); err != nil {
-				return err
+				return established, err
 			}
 		}
 	}
@@ -457,17 +492,29 @@ func (c *Client) sendInner(inner []byte) error {
 
 // SendOpus sends one Opus frame. When NeedFloor is set, requests the floor first.
 func (c *Client) SendOpus(opus []byte) error {
-	if !c.Online() || len(opus) == 0 {
+	if len(opus) == 0 {
+		return nil
+	}
+	if !c.Online() {
+		c.droppedFrames.Add(1)
 		return nil
 	}
 	if c.cfg.NeedFloor && !c.floorOn.Load() {
 		pri := uint8(1)
 		if err := c.sendInner(FloorRequestPacket(c.cfg.Channel, c.cfg.Username, pri)); err != nil {
+			c.droppedFrames.Add(1)
+			c.setLastError(err.Error())
 			return err
 		}
 		c.floorOn.Store(true)
 	}
-	return c.sendInner(OpusAudioPacket(c.cfg.Username, opus))
+	if err := c.sendInner(OpusAudioPacket(c.cfg.Username, opus)); err != nil {
+		c.droppedFrames.Add(1)
+		c.setLastError(err.Error())
+		return err
+	}
+	c.sentFrames.Add(1)
+	return nil
 }
 
 // EndTalk marks the end of a transmission (releases local floor state; server dead-man frees the floor).

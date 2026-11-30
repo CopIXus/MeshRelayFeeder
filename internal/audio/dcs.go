@@ -51,33 +51,22 @@ func NewDCS(code string, sampleRate int) (*DCS, error) {
 	}, nil
 }
 
-// dcsDataWord forms the 12-bit message: 9-bit code | 0 | 1 | even parity.
+// dcsDataWord forms the 12-bit DCS message: fixed 0x800 pattern OR 9-bit code.
 func dcsDataWord(code9 uint16) uint16 {
-	data := code9 & 0x1FF
-	data |= 1 << 10 // fixed "01" pattern: bit9=0 bit10=1
-	var parity uint16
-	for i := 0; i < 11; i++ {
-		parity ^= (data >> uint(i)) & 1
-	}
-	data |= parity << 11
-	return data & 0xFFF
+	return 0x800 | (code9 & 0x1FF)
 }
 
 // golay23Encode encodes 12 data bits into a 23-bit Golay codeword (LSB first).
-// Generator polynomial based systematic form used by DCS.
+// Systematic Golay (23,12) with g(x) generator 0xC75; parity occupies bits 12..22.
 func golay23Encode(data12 uint16) uint32 {
-	data12 &= 0xFFF
-	// Parity-check matrix rows for Golay (23,12) — systematic: code = data | parity
-	// Using the cyclic Golay code with g(x) = 1+x+x^5+x^6+x^7+x^9+x^11
-	const gen = 0xAE3 // 0b101011100011
-	reg := uint32(data12)
-	for i := 0; i < 12; i++ {
-		if (reg & (1 << uint(11-i))) != 0 {
-			reg ^= gen << uint(11-i)
+	const gen = 0xC75
+	poly := uint32(data12&0xFFF) << 11
+	for i := 22; i >= 11; i-- {
+		if (poly>>uint(i))&1 != 0 {
+			poly ^= gen << uint(i-11)
 		}
 	}
-	parity := reg & 0x7FF
-	return uint32(data12) | (parity << 12)
+	return uint32(data12&0xFFF) | ((poly & 0x7FF) << 12)
 }
 
 // Process feeds mono float samples. Returns whether the code is present.

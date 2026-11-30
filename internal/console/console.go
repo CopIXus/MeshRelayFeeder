@@ -1,9 +1,12 @@
 package console
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +22,7 @@ type Options struct {
 	ConfigPath     string
 	InstallDir     string
 	RTLAirbandPath string
+	Version        string
 	Feeder         *feeder.Feeder
 	Logger         *log.Logger
 }
@@ -44,7 +48,7 @@ func New(opts Options) *Server {
 	}
 	return &Server{
 		opts:     opts,
-		sessions: newSessionStore(),
+		sessions: newSessionStore(opts.ConfigPath),
 		cfgPath:  opts.ConfigPath,
 	}
 }
@@ -55,6 +59,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", s.handleIndex)
 	mux.HandleFunc("/login", s.handleLogin)
 	mux.HandleFunc("/logout", s.handleLogout)
+	mux.HandleFunc("/assets/", s.handleAssets)
 	mux.HandleFunc("/api/status", s.auth(s.handleStatus))
 	mux.HandleFunc("/api/config", s.auth(s.handleConfig))
 	mux.HandleFunc("/api/system", s.auth(s.handleSystem))
@@ -63,6 +68,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/restart", s.auth(s.handleRestart))
 	mux.HandleFunc("/api/logos", s.auth(s.handleLogos))
 	mux.HandleFunc("/api/logo", s.auth(s.handleLogo))
+	mux.HandleFunc("/api/sdrtrunk/start", s.auth(s.handleSDRTrunkStart))
+	mux.HandleFunc("/api/sdrtrunk/stop", s.auth(s.handleSDRTrunkStop))
+	mux.HandleFunc("/api/plan/preview", s.auth(s.handlePlanPreview))
+	mux.HandleFunc("/api/tak/enroll", s.auth(s.handleTAKEnroll))
+	mux.HandleFunc("/api/tak/import", s.auth(s.handleTAKImport))
 	return mux
 }
 
@@ -84,12 +94,23 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.opts.Feeder.Config()
 	if cfg.ConsolePassword != "" && !s.sessions.valid(r) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(loginHTML))
+		serveWebFile(w, r, "login.html")
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(consoleHTML))
+	serveWebFile(w, r, "index.html")
+}
+
+func (s *Server) handleAssets(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/assets/")
+	if name == "" || strings.Contains(name, "..") {
+		http.NotFound(w, r)
+		return
+	}
+	serveWebFile(w, r, name)
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -113,7 +134,14 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, s.opts.Feeder.Status().Snapshot())
+	snap := s.opts.Feeder.Status().Snapshot()
+	if st := s.opts.Feeder.SDRTrunk(); st != nil {
+		snap.SDRTrunk = st.Snapshot()
+	}
+	if t := s.opts.Feeder.TAK(); t != nil {
+		snap.TAK = t.Snapshot()
+	}
+	writeJSON(w, snap)
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -180,22 +208,43 @@ func (s *Server) saveConfig(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	rtlBefore, _ := os.ReadFile(s.opts.RTLAirbandPath)
 	present := presentDeviceIDs()
 	if err := WriteRTLAirbandPresent(s.opts.RTLAirbandPath, &incoming, present); err != nil {
 		s.opts.Logger.Printf("rtl_airband write: %v", err)
 	}
-	_ = exec.Command("systemctl", "restart", "rtl_airband").Run()
-	// Restart ourselves last.
-	go func() {
-		time.Sleep(400 * time.Millisecond)
-		_ = exec.Command("systemctl", "restart", "meshrelay-feeder").Run()
-	}()
-	writeJSON(w, map[string]any{"ok": true, "message": "saved — restarting services"})
+	rtlAfter, _ := os.ReadFile(s.opts.RTLAirbandPath)
+	if !bytes.Equal(rtlBefore, rtlAfter) {
+		if err := exec.Command("systemctl", "restart", "rtl_airband").Run(); err != nil {
+			s.opts.Logger.Printf("rtl_airband restart: %v", err)
+		}
+	}
+
+	applyErr := s.opts.Feeder.ApplyConfig(&incoming)
+	msg := "saved"
+	switch {
+	case applyErr == nil:
+		msg = "saved — applied in process"
+	case errors.Is(applyErr, feeder.ErrNeedsRestart):
+		msg = "saved — restarting feeder"
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			_ = exec.Command("systemctl", "restart", "meshrelay-feeder").Run()
+		}()
+	default:
+		s.opts.Logger.Printf("apply config: %v", applyErr)
+		msg = "saved — restarting feeder (apply failed)"
+		go func() {
+			time.Sleep(400 * time.Millisecond)
+			_ = exec.Command("systemctl", "restart", "meshrelay-feeder").Run()
+		}()
+	}
+	writeJSON(w, map[string]any{"ok": true, "message": msg})
 }
 
 func (s *Server) handleSystem(w http.ResponseWriter, r *http.Request) {
 	cfg := s.opts.Feeder.Config()
-	writeJSON(w, annotatePower(collectSysInfo(s.opts.InstallDir), cfg.PowerMinVolts, cfg.PowerMinAmps))
+	writeJSON(w, annotatePower(collectSysInfo(s.opts.InstallDir, s.opts.Version), cfg.PowerMinVolts, cfg.PowerMinAmps))
 }
 
 func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
@@ -225,6 +274,35 @@ func (s *Server) handleRestart(w http.ResponseWriter, r *http.Request) {
 		_ = exec.Command("systemctl", "restart", "meshrelay-feeder").Run()
 	}()
 	writeJSON(w, map[string]any{"ok": true, "message": "restarting"})
+}
+
+func (s *Server) handleSDRTrunkStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+		return
+	}
+	st := s.opts.Feeder.SDRTrunk()
+	if st == nil {
+		http.Error(w, "no sdrtrunk manager", http.StatusInternalServerError)
+		return
+	}
+	if err := st.Start(); err != nil {
+		writeJSON(w, map[string]any{"ok": false, "message": err.Error()})
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "message": "decoder starting", "status": st.Snapshot()})
+}
+
+func (s *Server) handleSDRTrunkStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+		return
+	}
+	st := s.opts.Feeder.SDRTrunk()
+	if st != nil {
+		st.Stop()
+	}
+	writeJSON(w, map[string]any{"ok": true, "message": "decoder stopped"})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

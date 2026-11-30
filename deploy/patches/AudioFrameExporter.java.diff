@@ -1,0 +1,44 @@
+--- a/src/main/java/io/github/dsheirer/audio/broadcast/AudioFrameExporter.java
++++ b/src/main/java/io/github/dsheirer/audio/broadcast/AudioFrameExporter.java
+@@ -34,7 +34,7 @@
+ public class AudioFrameExporter
+ {
+     private static final int SAMPLE_RATE = 8000;
+-    private static final int BATCH_SAMPLES = 800;
++    private static final int BATCH_SAMPLES = 320;
+     private static final String SCHEMA = "sdr2tak.audio.v1";
+ 
+     private final ObjectMapper mObjectMapper = new ObjectMapper();
+@@ -95,6 +95,12 @@
+         root.put("talkgroup", talkgroup);
+         root.put("radio_id", radioId);
+         root.put("sample_rate", SAMPLE_RATE);
++        root.put("system", system);
++        root.put("site", site);
++        root.put("channel", channel);
++        root.put("frequency_hz", frequencyHz);
++        root.put("seq", sequence);
++        root.put("sample_offset", sampleOffset);
+         root.put("pcm_b64", Base64.getEncoder().encodeToString(pcm));
+         root.put("timeslot", timeslot);
+         root.put("encrypted", encrypted);
+@@ -120,7 +126,7 @@
+                 flushBatch();
+             }
+-            Thread.sleep(50);
++            Thread.sleep(10);
+         }
+     }
+ 
+@@ -145,6 +151,14 @@
+     private void onAudioFrame(AudioFrame frame)
+     {
+         // existing PCM accumulation ...
++        mSystem = frame.getSystem();
++        mSite = frame.getSite();
++        mChannel = frame.getChannel();
++        mFrequencyHz = frame.getFrequency();
++        mSequence++;
++        mSampleOffset += frame.getSampleCount();
+     }
+ }

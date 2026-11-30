@@ -8,6 +8,9 @@
 _*.json
 _*.md
 _*.txt
+_*.sh
+_*.py
+/local/
 _*.go.txt
 *.test
 *.exe

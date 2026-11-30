@@ -3,8 +3,10 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -25,6 +27,82 @@ type Config struct {
 	// PowerMinVolts / PowerMinAmps are supply floors. 0 uses 4.80 V and 2.50 A.
 	PowerMinVolts float64 `json:"power_min_volts,omitempty"`
 	PowerMinAmps  float64 `json:"power_min_amps,omitempty"`
+	// Digital is in-process SDRTrunk talkgroup audio → MeshRelay LMR (no rtl_airband).
+	Digital DigitalConfig `json:"digital,omitempty"`
+	// TAK publishes allowlisted radio GPS from SDRTrunk geo export.
+	TAK TAKConfig `json:"tak,omitempty"`
+	// SDRTrunk runs the CopIXus fork under this feeder (DMR/P25 decode).
+	SDRTrunk SDRTrunkConfig `json:"sdrtrunk,omitempty"`
+	// Systems are DMR/P25 radio systems (v2).
+	Systems []RadioSystem `json:"systems,omitempty"`
+	// Receivers are physical SDR sticks keyed by USB serial (v2).
+	Receivers []Receiver `json:"receivers,omitempty"`
+
+	v2Migrated bool `json:"-"` // set when v1 fields were upgraded on load
+}
+
+// RadioSystem is a trunked or conventional digital system definition.
+type RadioSystem struct {
+	ID             string    `json:"id"`
+	Name           string    `json:"name,omitempty"`
+	Protocol       string    `json:"protocol"` // dmr | p25
+	Kind           string    `json:"kind"`     // conventional | trunked
+	FrequenciesMHz []float64 `json:"frequencies_mhz,omitempty"`
+	ControlMHz     []float64 `json:"control_mhz,omitempty"`
+	VoiceMHz       []float64 `json:"voice_mhz,omitempty"`
+}
+
+// Receiver is one USB SDR with tuning parameters (v2 inventory).
+type Receiver struct {
+	Serial    string  `json:"serial"`
+	Label     string  `json:"label,omitempty"`
+	Profile   string  `json:"profile"` // rtlsdr | airspy_mini | airspy_r2
+	Role      string  `json:"role,omitempty"`
+	Gain      float64 `json:"gain,omitempty"`
+	PPM       float64 `json:"ppm,omitempty"`
+	CenterMHz float64 `json:"center_mhz,omitempty"`
+	Locked    bool    `json:"locked,omitempty"`
+}
+
+// TAKConfig is Samsung (or other) TAK Server streaming for radio GPS.
+type TAKConfig struct {
+	Enabled    bool     `json:"enabled"`
+	Host       string   `json:"host,omitempty"`
+	Port       int      `json:"port,omitempty"`
+	CertFile   string   `json:"cert_file,omitempty"`
+	KeyFile    string   `json:"key_file,omitempty"`
+	CAFile     string   `json:"ca_file,omitempty"`
+	Insecure   bool     `json:"insecure_skip_verify,omitempty"`
+	Allowlist  []string `json:"allowlist,omitempty"`
+	Callsign   string   `json:"callsign,omitempty"`
+	SystemID   string   `json:"system_id,omitempty"`
+	EnrolledAt string   `json:"enrolled_at,omitempty"`
+	CertExpiry string   `json:"cert_expiry,omitempty"`
+}
+
+// SDRTrunkConfig controls the embedded decoder.
+type SDRTrunkConfig struct {
+	Enabled bool   `json:"enabled"`
+	DataDir string `json:"data_dir,omitempty"` // default /var/lib/meshrelay-feeder
+	AutoStart bool `json:"auto_start"`
+}
+
+// DigitalConfig ingests sdr2tak.audio.v1 PCM from SDRTrunk (:29502) and maps talkgroups to channels.
+type DigitalConfig struct {
+	Enabled   bool           `json:"enabled"`
+	AudioHost string         `json:"audio_host,omitempty"` // default 127.0.0.1
+	AudioPort int            `json:"audio_port,omitempty"` // default 29502
+	Routes    []DigitalRoute `json:"routes,omitempty"`
+	// DebugWAVDir, when set, writes one raw decoder PCM WAV per finished digital call.
+	DebugWAVDir string `json:"debug_wav_dir,omitempty"`
+}
+
+// DigitalRoute maps an SDRTrunk talkgroup id onto a feeder channel (LMR feed).
+type DigitalRoute struct {
+	Talkgroup string `json:"talkgroup"` // e.g. "1" or "TG1"
+	ChannelID string `json:"channel_id"`
+	Label     string `json:"label,omitempty"`
+	SystemID  string `json:"system_id,omitempty"` // optional RadioSystem.id scope
 }
 
 // SDRConfig describes how rtl_airband should be generated.
@@ -69,6 +147,15 @@ type Channel struct {
 	DeviceIndex int `json:"device_index,omitempty"`
 	// NeedsSecondDongle marks channels outside the primary RTL span.
 	NeedsSecondDongle bool `json:"needs_second_dongle,omitempty"`
+	// Digital marks talkgroup audio from RadioTAK (no rtl_airband PCM port).
+	Digital bool `json:"digital,omitempty"`
+
+	SystemID     string `json:"system_id,omitempty"`
+	Talkgroup    string `json:"talkgroup,omitempty"`
+	Priority     int    `json:"priority,omitempty"`
+	MeshServer   string `json:"mesh_server,omitempty"`
+	MeshUsername string `json:"mesh_username,omitempty"`
+	MeshPassword string `json:"mesh_password,omitempty"`
 
 	// TAK pin (shown in console; applied on MeshRelay LMR bridge).
 	Lat     *float64 `json:"lat,omitempty"`
@@ -118,6 +205,14 @@ func Load(path string) (*Config, error) {
 // Save writes the config atomically with mode 0600.
 func Save(path string, c *Config) error {
 	c.applyDefaults()
+	if c.v2Migrated {
+		bak := path + ".bak"
+		if _, err := os.Stat(bak); os.IsNotExist(err) {
+			if prev, err := os.ReadFile(path); err == nil && len(prev) > 0 {
+				_ = os.WriteFile(bak, prev, 0600)
+			}
+		}
+	}
 	c.SDR.SyncLegacyFields()
 	for i := range c.Channels {
 		ch := &c.Channels[i]
@@ -190,6 +285,204 @@ func (c *Config) applyDefaults() {
 			c.Servers[i].Port = 5000
 		}
 	}
+	if c.Digital.AudioHost == "" {
+		c.Digital.AudioHost = "127.0.0.1"
+	}
+	if c.Digital.AudioPort == 0 {
+		c.Digital.AudioPort = 29502
+	}
+	if c.TAK.Port == 0 {
+		c.TAK.Port = 8089
+	}
+	if c.SDRTrunk.DataDir == "" {
+		c.SDRTrunk.DataDir = "/var/lib/meshrelay-feeder"
+	}
+	c.migrateV2()
+}
+
+func (c *Config) migrateV2() {
+	migrated := false
+	if len(c.Systems) == 0 {
+		var digital []Channel
+		freqSet := map[float64]bool{}
+		var firstName string
+		for _, ch := range c.Channels {
+			if !ch.Digital {
+				continue
+			}
+			digital = append(digital, ch)
+			if ch.Frequency > 0 {
+				freqSet[ch.Frequency] = true
+			}
+			if firstName == "" {
+				firstName = ch.Name
+			}
+		}
+		if len(digital) > 0 {
+			sysID := deriveSystemID(digital[0])
+			sysName := firstName
+			if sysName == "" {
+				sysName = "Digital"
+			}
+			var freqs []float64
+			for f := range freqSet {
+				freqs = append(freqs, f)
+			}
+			sortFloat64s(freqs)
+			if len(freqs) == 0 {
+				freqs = []float64{155.415}
+			}
+			c.Systems = []RadioSystem{{
+				ID:             sysID,
+				Name:           sysName,
+				Protocol:       "dmr",
+				Kind:           "conventional",
+				FrequenciesMHz: freqs,
+			}}
+			migrated = true
+			for i := range c.Channels {
+				ch := &c.Channels[i]
+				if !ch.Digital {
+					continue
+				}
+				if ch.SystemID == "" {
+					ch.SystemID = sysID
+				}
+			}
+		}
+	}
+	if len(c.Receivers) == 0 && len(c.SDR.Devices) > 0 {
+		c.Receivers = make([]Receiver, 0, len(c.SDR.Devices))
+		for _, d := range c.SDR.Devices {
+			serial := d.Serial
+			if serial == "" {
+				serial = d.ID
+			}
+			profile := "rtlsdr"
+			if d.Mode == "airspy" {
+				profile = "airspy_mini"
+			}
+			c.Receivers = append(c.Receivers, Receiver{
+				Serial:    serial,
+				Label:     d.Label,
+				Profile:   profile,
+				Gain:      d.Gain,
+				CenterMHz: d.CenterMHz,
+			})
+		}
+		migrated = true
+	}
+	if len(c.Systems) > 0 {
+		primarySys := c.Systems[0].ID
+		for _, r := range c.Digital.Routes {
+			tg := strings.TrimSpace(r.Talkgroup)
+			if tg == "" || r.ChannelID == "" {
+				continue
+			}
+			for i := range c.Channels {
+				ch := &c.Channels[i]
+				if ch.ID != r.ChannelID {
+					continue
+				}
+				if ch.Talkgroup == "" {
+					ch.Talkgroup = tg
+					migrated = true
+				}
+				if ch.SystemID == "" {
+					ch.SystemID = primarySys
+					migrated = true
+				}
+			}
+		}
+	}
+	if migrated {
+		c.v2Migrated = true
+	}
+}
+
+func deriveSystemID(ch Channel) string {
+	const fallback = "elizabethton"
+	if id := strings.TrimSpace(ch.ID); id != "" {
+		s := strings.ToLower(id)
+		if i := strings.Index(s, "_"); i > 0 {
+			return s[:i]
+		}
+		return s
+	}
+	name := strings.TrimSpace(ch.Name)
+	if name == "" {
+		return fallback
+	}
+	s := strings.ToLower(name)
+	s = strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		if r == ' ' || r == '-' || r == '_' {
+			return '_'
+		}
+		return -1
+	}, s)
+	s = strings.Trim(s, "_")
+	for strings.Contains(s, "__") {
+		s = strings.ReplaceAll(s, "__", "_")
+	}
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+func sortFloat64s(a []float64) {
+	for i := 1; i < len(a); i++ {
+		for j := i; j > 0 && a[j] < a[j-1]; j-- {
+			a[j], a[j-1] = a[j-1], a[j]
+		}
+	}
+}
+
+// RouteByTalkgroup finds a digital route for a talkgroup id (exact or TG-prefixed).
+// When frameSystem is non-empty, prefers a route with a matching system_id, then
+// falls back to routes with no system_id.
+func (d *DigitalConfig) RouteByTalkgroup(tg string, frameSystem string) *DigitalRoute {
+	tg = normalizeTalkgroup(tg)
+	if tg == "" {
+		return nil
+	}
+	frameSystem = strings.TrimSpace(strings.ToLower(frameSystem))
+	if frameSystem != "" {
+		var fallback *DigitalRoute
+		for i := range d.Routes {
+			r := &d.Routes[i]
+			if normalizeTalkgroup(r.Talkgroup) != tg {
+				continue
+			}
+			rid := strings.TrimSpace(strings.ToLower(r.SystemID))
+			if rid == frameSystem {
+				return r
+			}
+			if rid == "" && fallback == nil {
+				fallback = r
+			}
+		}
+		if fallback != nil {
+			return fallback
+		}
+		return nil
+	}
+	for i := range d.Routes {
+		if normalizeTalkgroup(d.Routes[i].Talkgroup) == tg {
+			return &d.Routes[i]
+		}
+	}
+	return nil
+}
+
+func normalizeTalkgroup(s string) string {
+	s = strings.TrimSpace(strings.ToUpper(s))
+	s = strings.TrimPrefix(s, "TG")
+	s = strings.TrimPrefix(s, "TALKGROUP")
+	return strings.TrimSpace(s)
 }
 
 func (c *Config) validate() error {
@@ -219,7 +512,7 @@ func (c *Config) validate() error {
 		if ch.ToneType == "dcs" && ch.DCSCode == "" {
 			return fmt.Errorf("channel %s: dcs_code required for dcs", ch.ID)
 		}
-		if ch.Enabled && c.InjectWAV == "" && ch.PCMListen == "" {
+		if ch.Enabled && !ch.Digital && c.InjectWAV == "" && ch.PCMListen == "" {
 			return fmt.Errorf("channel %s: pcm_listen required when enabled", ch.ID)
 		}
 	}
@@ -252,6 +545,93 @@ func (c *Config) validate() error {
 	}
 	if c.PowerMinAmps < 0.2 || c.PowerMinAmps > 10 {
 		return fmt.Errorf("power_min_amps must be between 0.2 and 10")
+	}
+	pcmPorts := map[string]string{}
+	serverIDs := map[string]bool{}
+	for _, s := range c.Servers {
+		if serverIDs[s.ID] {
+			return fmt.Errorf("duplicate server id %q", s.ID)
+		}
+		serverIDs[s.ID] = true
+	}
+	for _, ch := range c.Channels {
+		if ch.Enabled && !ch.Digital && ch.PCMListen != "" {
+			if other, ok := pcmPorts[ch.PCMListen]; ok {
+				return fmt.Errorf("channels %s and %s share pcm_listen %s", other, ch.ID, ch.PCMListen)
+			}
+			pcmPorts[ch.PCMListen] = ch.ID
+		}
+	}
+	sysIDs := map[string]bool{}
+	for _, sys := range c.Systems {
+		if sys.ID == "" {
+			return fmt.Errorf("radio system id is required")
+		}
+		if sysIDs[sys.ID] {
+			return fmt.Errorf("duplicate radio system id %q", sys.ID)
+		}
+		sysIDs[sys.ID] = true
+		switch sys.Protocol {
+		case "dmr", "p25":
+		default:
+			if sys.Protocol != "" {
+				return fmt.Errorf("system %s: protocol must be dmr or p25", sys.ID)
+			}
+		}
+		switch sys.Kind {
+		case "conventional", "trunked", "":
+		default:
+			return fmt.Errorf("system %s: kind must be conventional or trunked", sys.ID)
+		}
+	}
+	tgSeen := map[string]string{}
+	for _, r := range c.Digital.Routes {
+		tg := normalizeTalkgroup(r.Talkgroup)
+		if tg == "" || r.ChannelID == "" {
+			continue
+		}
+		routeKey := tg + "\x00" + strings.ToLower(strings.TrimSpace(r.SystemID))
+		if prev, ok := tgSeen[routeKey]; ok {
+			return fmt.Errorf("duplicate digital talkgroup %q (routes to %s and %s)", r.Talkgroup, prev, r.ChannelID)
+		}
+		tgSeen[routeKey] = r.ChannelID
+		ch := c.ChannelByID(r.ChannelID)
+		if ch == nil {
+			return fmt.Errorf("digital route talkgroup %s: unknown channel_id %q", r.Talkgroup, r.ChannelID)
+		}
+		if !ch.Digital {
+			return fmt.Errorf("digital route talkgroup %s: channel %s is not digital", r.Talkgroup, r.ChannelID)
+		}
+		if r.SystemID != "" && len(c.Systems) > 0 && !sysIDs[r.SystemID] {
+			return fmt.Errorf("digital route talkgroup %s: unknown system_id %q", r.Talkgroup, r.SystemID)
+		}
+	}
+	if c.Digital.Enabled && c.Digital.AudioHost != "" && c.Digital.AudioHost != "127.0.0.1" && c.Digital.AudioHost != "localhost" && c.Digital.AudioHost != "::1" {
+		return fmt.Errorf("digital.audio_host must be a loopback address")
+	}
+	if _, err := net.ResolveTCPAddr("tcp", c.StatusListen); err != nil {
+		return fmt.Errorf("status_listen: %w", err)
+	}
+	serialSeen := map[string]bool{}
+	for _, r := range c.Receivers {
+		if r.Serial == "" {
+			continue
+		}
+		if serialSeen[r.Serial] {
+			return fmt.Errorf("duplicate receiver serial %q", r.Serial)
+		}
+		serialSeen[r.Serial] = true
+	}
+	for _, ch := range c.Channels {
+		if ch.SystemID != "" && len(c.Systems) > 0 && !sysIDs[ch.SystemID] {
+			return fmt.Errorf("channel %s: unknown system_id %q", ch.ID, ch.SystemID)
+		}
+	}
+	if c.TAK.Enabled {
+		if strings.TrimSpace(c.TAK.Host) == "" {
+			return fmt.Errorf("tak.host is required when TAK is enabled")
+		}
+		// Client certs may be added via enrollment after save; runtime client checks files.
 	}
 	return nil
 }
@@ -366,7 +746,11 @@ func (c *Config) Public() PublicView {
 	out := PublicView{ConsolePasswordSet: c.ConsolePassword != ""}
 	out.Config = *c
 	out.ConsolePassword = ""
-	out.Channels = append([]Channel(nil), c.Channels...)
+	out.Channels = make([]Channel, len(c.Channels))
+	copy(out.Channels, c.Channels)
+	for i := range out.Channels {
+		out.Channels[i].MeshPassword = ""
+	}
 	out.Servers = make([]Server, len(c.Servers))
 	for i, s := range c.Servers {
 		out.Servers[i] = s

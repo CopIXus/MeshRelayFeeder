@@ -14,10 +14,14 @@ import (
 	"github.com/CopIXus/MeshRelayFeeder/internal/feeder"
 )
 
+// version is set at link time: go build -ldflags "-X main.version=$(git describe --always --dirty)"
+var version = "dev"
+
 func main() {
 	cfgPath := flag.String("config", "config.json", "path to config JSON")
 	installDir := flag.String("install-dir", "/opt/meshrelay-feeder", "install directory for updates")
 	rtlConf := flag.String("rtl-airband-conf", "/etc/rtl_airband/rtl_airband.conf", "rtl_airband config path")
+	writeConfigs := flag.Bool("write-configs", false, "write rtl_airband.conf from config and exit")
 	flag.Parse()
 
 	cfg, err := config.Load(*cfgPath)
@@ -27,12 +31,22 @@ func main() {
 
 	lg := log.New(os.Stdout, "", log.LstdFlags|log.Lmsgprefix)
 	lg.SetPrefix("feeder ")
+	lg.Printf("version %s", version)
+
+	if *writeConfigs {
+		if err := console.WriteRTLAirbandPresent(*rtlConf, cfg, nil); err != nil {
+			log.Fatalf("write-configs: %v", err)
+		}
+		lg.Printf("wrote %s", *rtlConf)
+		return
+	}
 
 	f := feeder.New(cfg, lg)
 	ui := console.New(console.Options{
 		ConfigPath:     *cfgPath,
 		InstallDir:     *installDir,
 		RTLAirbandPath: *rtlConf,
+		Version:        version,
 		Feeder:         f,
 		Logger:         lg,
 	})
@@ -40,7 +54,7 @@ func main() {
 	go func() {
 		lg.Printf("console on http://%s", cfg.StatusListen)
 		if err := http.ListenAndServe(cfg.StatusListen, ui.Handler()); err != nil {
-			lg.Printf("console server: %v", err)
+			log.Fatalf("console server: %v", err)
 		}
 	}()
 

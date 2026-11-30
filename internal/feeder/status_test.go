@@ -1,6 +1,9 @@
 package feeder
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestSnapshotSortsByName(t *testing.T) {
 	h := NewStatusHub()
@@ -23,10 +26,11 @@ func TestCallStatsAndUnit(t *testing.T) {
 	h.EnsureChannel("a", "Alpha", true, false)
 	h.SetTone("a", true)
 	h.NoteUnitID("a", "1421")
+	time.Sleep(2 * time.Millisecond)
 	h.SetTone("a", false)
 	snap := h.Snapshot()
 	c := snap.Channels[0]
-	if c.Calls != 1 || c.LastUnitID != "1421" || c.LastCallMS <= 0 {
+	if c.Calls != 1 || c.LastUnitAt.IsZero() || c.LastCallMS <= 0 {
 		t.Fatalf("%+v", c)
 	}
 }

@@ -103,7 +103,7 @@ func decodeMDCBits(bits []int) (string, bool) {
 			clean = append(clean, b)
 		}
 	}
-	if len(clean) < 80 {
+	if len(clean) < 40 {
 		return "", false
 	}
 	syncs := [][]int{
@@ -111,7 +111,7 @@ func decodeMDCBits(bits []int) (string, bool) {
 		{0, 1, 0, 1, 1, 0, 0, 1}, // 0x59 inverted
 	}
 	for _, sync := range syncs {
-		for i := 0; i+40 < len(clean); i++ {
+		for i := 0; i+len(sync)+32 <= len(clean); i++ {
 			if !matchBits(clean[i:], sync) {
 				continue
 			}

@@ -12,12 +12,20 @@ func TestLoadExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Channels) != 4 {
-		t.Fatalf("want 4 channels, got %d", len(cfg.Channels))
+	if len(cfg.Channels) != 6 {
+		t.Fatalf("want 6 channels, got %d", len(cfg.Channels))
 	}
-	det := cfg.ChannelByID("dispatch")
+	det := cfg.ChannelByID("agency_dispatch")
 	if det == nil || det.Name != "Agency Dispatch" {
 		t.Fatalf("dispatch channel name: %+v", det)
+	}
+	rescue := cfg.ChannelByID("agency_rescue")
+	if rescue == nil || rescue.Enabled || !rescue.NeedsSecondDongle {
+		t.Fatalf("rescue should be deferred: %+v", rescue)
+	}
+	pd := cfg.ChannelByID("city_police")
+	if pd == nil || !pd.Digital {
+		t.Fatalf("digital PD channel: %+v", pd)
 	}
 	if cfg.OpusHz != 16000 || cfg.PreRollMS != 250 || cfg.HangMS != 1000 {
 		t.Fatalf("defaults: %+v", cfg)

@@ -2,6 +2,7 @@ package audio
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"time"
 )
@@ -56,17 +57,78 @@ func NewGateForChannel(toneType string, toneHz float64, dcsCode string, sampleRa
 		}
 		det = d
 	case "none":
-		det = &alwaysOpen{}
+		det = NewCarrierSquelch(sampleRate)
 	default:
 		return nil, fmt.Errorf("unknown tone_type %q", toneType)
 	}
 	return NewToneGate(det, sampleRate, preRoll, hang), nil
 }
 
-type alwaysOpen struct{}
+// CarrierSquelch opens when demodulated RMS exceeds a threshold (carrier present).
+type CarrierSquelch struct {
+	thresh   float64
+	hyst     float64
+	open     bool
+	hits     int
+	misses   int
+	needHits int
+	needMiss int
+	block    int
+	n        int
+	total    float64
+	level    float64
+}
 
-func (a *alwaysOpen) Process([]float64) bool { return true }
-func (a *alwaysOpen) Open() bool             { return true }
+// NewCarrierSquelch builds a level squelch for tone_type "none".
+func NewCarrierSquelch(sampleRate int) *CarrierSquelch {
+	block := sampleRate / 20 // 50 ms RMS blocks
+	if block < 160 {
+		block = 160
+	}
+	return &CarrierSquelch{
+		thresh:   0.018,
+		hyst:     0.012,
+		needHits: 2,
+		needMiss: 3,
+		block:    block,
+	}
+}
+
+func (c *CarrierSquelch) Process(samples []float64) bool {
+	for _, x := range samples {
+		c.total += x * x
+		c.n++
+		if c.n >= c.block {
+			rms := math.Sqrt(c.total / float64(c.n))
+			c.level = rms
+			limit := c.thresh
+			if c.open {
+				limit = c.hyst
+			}
+			if rms >= limit {
+				c.hits++
+				c.misses = 0
+				if c.hits >= c.needHits {
+					c.open = true
+				}
+			} else {
+				c.misses++
+				c.hits = 0
+				if c.misses >= c.needMiss {
+					c.open = false
+				}
+			}
+			c.n = 0
+			c.total = 0
+		}
+	}
+	return c.open
+}
+
+func (c *CarrierSquelch) Open() bool { return c.open }
+
+// Level is the last block RMS.
+func (c *CarrierSquelch) Level() float64 { return c.level }
 
 // Result is one gate decision for a PCM block.
 type Result struct {
