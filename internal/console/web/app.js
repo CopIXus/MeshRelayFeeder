@@ -525,11 +525,11 @@ function renderEditors() {
 }
 
 function bindEditorDelegation() {
-  $('chEditors')?.onclick = (e) => {
+  $('chEditors')?.addEventListener('click', (e) => {
     const rm = e.target.closest('[data-rm-ch]');
     if (rm) { readEditorsIntoCfg(); cfg.channels.splice(Number(rm.dataset.rmCh), 1); markDirty(); renderEditors(); }
-  };
-  $('srvEditors')?.onclick = (e) => {
+  });
+  $('srvEditors')?.addEventListener('click', (e) => {
     const si = e.target.closest('[data-si]');
     if (!si) return;
     const idx = Number(si.dataset.si);
@@ -542,29 +542,29 @@ function bindEditorDelegation() {
     }
     const af = e.target.closest('[data-add-feed]');
     if (af) { addFeed(idx); }
-  };
-  $('digRoutes')?.onclick = (e) => {
+  });
+  $('digRoutes')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-rm-droute]');
     if (!b) return;
     cfg.digital.routes.splice(Number(b.dataset.rmDroute), 1);
     markDirty();
     renderDigRoutes();
     bindEditorInputs($('digRoutes'));
-  };
-  $('rxEditors')?.onclick = (e) => {
+  });
+  $('rxEditors')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-rm-rx]');
     if (!b) return;
     cfg.receivers.splice(Number(b.dataset.rmRx), 1);
     markDirty();
     renderEditors();
-  };
-  $('sysEditors')?.onclick = (e) => {
+  });
+  $('sysEditors')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-rm-sys]');
     if (!b) return;
     cfg.systems.splice(Number(b.dataset.rmSys), 1);
     markDirty();
     renderEditors();
-  };
+  });
 }
 
 function readEditors() {
@@ -758,7 +758,6 @@ async function saveCfg() {
     toast(j.message || 'saved');
     $('restartOverlay').classList.remove('hide');
     const ok = await pollUntilStatus();
-    $('restartOverlay').classList.add('hide');
     if (!ok) toast('Restart is taking longer than expected — refresh manually.');
     clearDirty();
     await fetchCfg();
@@ -767,6 +766,8 @@ async function saveCfg() {
     await loadPlanPreview();
   } catch (e) {
     toast(String(e.message || e));
+  } finally {
+    $('restartOverlay')?.classList.add('hide');
   }
 }
 
@@ -896,14 +897,20 @@ async function boot() {
   });
   $('restartSvc')?.addEventListener('click', async () => {
     if (!confirm('Restart rtl_airband and meshrelay-feeder?')) return;
+    $('restartOverlay').classList.remove('hide');
     try {
-      const j = await api('/api/restart', { method: 'POST' });
-      toast(j.message);
-      $('restartOverlay').classList.remove('hide');
-      await pollUntilStatus();
-      $('restartOverlay').classList.add('hide');
+      try {
+        const j = await api('/api/restart', { method: 'POST' });
+        toast(j.message || 'restarting');
+      } catch { /* connection drop during restart is expected */ }
+      const ok = await pollUntilStatus();
+      if (!ok) toast('Restart is taking longer than expected — refresh manually.');
       await refreshStatus();
-    } catch (e) { toast(String(e.message || e)); }
+    } catch (e) {
+      toast(String(e.message || e));
+    } finally {
+      $('restartOverlay')?.classList.add('hide');
+    }
   });
 
   bindEditorDelegation();
