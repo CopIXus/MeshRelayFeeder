@@ -1,9 +1,46 @@
 package sdrtrunk
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestStartDoesNotDeadlockWhenNotInstalled(t *testing.T) {
+	m := &Manager{DataDir: t.TempDir()}
+	done := make(chan error, 1)
+	go func() { done <- m.Start() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected not-installed error")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Start deadlocked (nested mutex)")
+	}
+}
+
+func TestStartDoesNotDeadlockWhenInstalled(t *testing.T) {
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "sdrtrunk", "app", "lib")
+	if err := os.MkdirAll(lib, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lib, "sdr-trunk-test.jar"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{DataDir: dir}
+	done := make(chan error, 1)
+	go func() { done <- m.Start() }()
+	select {
+	case <-done:
+		// Launch may fail without a real JRE — must not hang.
+	case <-time.After(3 * time.Second):
+		t.Fatal("Start deadlocked (nested mutex)")
+	}
+}
 
 func TestClearStaleLockedNoProcess(t *testing.T) {
 	m := &Manager{running: true}

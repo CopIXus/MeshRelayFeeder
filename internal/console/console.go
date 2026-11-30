@@ -135,11 +135,29 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	snap := s.opts.Feeder.Status().Snapshot()
-	if st := s.opts.Feeder.SDRTrunk(); st != nil {
-		snap.SDRTrunk = st.Snapshot()
+	// Gather SDRTrunk/TAK snapshots off the request path with a deadline so a
+	// stuck manager mutex cannot freeze the Live console (channels/metrics).
+	type extra struct {
+		sdr any
+		tak any
 	}
-	if t := s.opts.Feeder.TAK(); t != nil {
-		snap.TAK = t.Snapshot()
+	ch := make(chan extra, 1)
+	go func() {
+		var out extra
+		if st := s.opts.Feeder.SDRTrunk(); st != nil {
+			out.sdr = st.Snapshot()
+		}
+		if t := s.opts.Feeder.TAK(); t != nil {
+			out.tak = t.Snapshot()
+		}
+		ch <- out
+	}()
+	select {
+	case out := <-ch:
+		snap.SDRTrunk = out.sdr
+		snap.TAK = out.tak
+	case <-time.After(2 * time.Second):
+		snap.SDRTrunk = map[string]any{"running": false, "detail": "status timeout — decoder manager busy"}
 	}
 	writeJSON(w, snap)
 }

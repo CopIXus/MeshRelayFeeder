@@ -139,14 +139,20 @@ func (m *Manager) Installed() bool {
 
 // Snapshot returns console status.
 func (m *Manager) Snapshot() Status {
+	// Filesystem probe outside the mutex so a stuck lock elsewhere cannot
+	// serialize behind ReadDir, and so Snapshot never nests locks.
+	installed := m.Installed()
+	appDir := m.appDir()
+	playlist := m.playlistPath()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := Status{
 		Running:   m.running,
-		Installed: m.Installed(),
+		Installed: installed,
 		Detail:    m.detail,
-		AppDir:    m.appDir(),
-		Playlist:  m.playlistPath(),
+		AppDir:    appDir,
+		Playlist:  playlist,
 	}
 	if m.logRing != nil {
 		st.LogTail = m.logRing.Tail()
@@ -245,29 +251,43 @@ func (m *Manager) ensureXvfbLocked() error {
 // Start launches SDRTrunk (AWT headless; no Xvfb). No-op if already running.
 func (m *Manager) Start() error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.wantRunning = true
 	if m.running {
 		m.clearStaleLocked()
 		if m.running {
+			m.mu.Unlock()
 			return nil
 		}
 		m.detail = "stale process cleared"
 	}
+	m.mu.Unlock()
+
 	if !m.Installed() {
+		m.mu.Lock()
 		m.detail = "SDRTrunk not installed — run deploy/install-sdrtrunk.sh"
-		return fmt.Errorf("%s", m.detail)
+		m.mu.Unlock()
+		return fmt.Errorf("SDRTrunk not installed — run deploy/install-sdrtrunk.sh")
 	}
+
 	m.mu.Lock()
 	systems := append([]System(nil), m.layoutSystems...)
 	cfgSystems := append([]config.RadioSystem(nil), m.configSystems...)
 	m.mu.Unlock()
+
 	if len(systems) == 0 {
 		systems = ResolvePlaylistSystems(cfgSystems)
 	}
 	if err := m.EnsureLayout(systems); err != nil {
+		m.mu.Lock()
 		m.detail = err.Error()
+		m.mu.Unlock()
 		return err
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.running {
+		return nil
 	}
 	return m.launchLocked()
 }

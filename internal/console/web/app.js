@@ -56,13 +56,24 @@ function byName(a, b) {
 }
 
 async function api(path, opts) {
-  const r = await fetch(path, opts);
-  if (r.status === 401) { location.href = '/'; throw new Error('auth'); }
-  const t = await r.text();
-  let j;
-  try { j = JSON.parse(t); } catch { j = { message: t }; }
-  if (!r.ok) throw new Error(j.message || t || r.statusText);
-  return j;
+  const ctrl = new AbortController();
+  const ms = (opts && opts.timeoutMs) || 12000;
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const { timeoutMs, ...rest } = opts || {};
+    const r = await fetch(path, { ...rest, signal: ctrl.signal });
+    if (r.status === 401) { location.href = '/'; throw new Error('auth'); }
+    const t = await r.text();
+    let j;
+    try { j = JSON.parse(t); } catch { j = { message: t }; }
+    if (!r.ok) throw new Error(j.message || t || r.statusText);
+    return j;
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error('timeout talking to feeder');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function cfgChannel(id) {
@@ -773,7 +784,10 @@ async function saveCfg() {
 
 async function refreshStatus() {
   try {
-    const [st, sys] = await Promise.all([api('/api/status'), api('/api/system')]);
+    const [st, sys] = await Promise.all([
+      api('/api/status', { timeoutMs: 15000 }),
+      api('/api/system', { timeoutMs: 15000 })
+    ]);
     lastStatus = st;
     lastSys = sys;
     $('hver').textContent = sys.version || 'dev';
@@ -803,20 +817,29 @@ async function refreshStatus() {
     else if (sys.power_status === 'ok') pVal = 'stable';
     else if (sys.power_status === 'low') pVal = 'low';
     const pSub = sys.power_status === 'ok' ? 'enough power' : (sys.power_status === 'low' ? 'below minimum' : (sys.power_status === 'warn' ? 'was low' : 'no meter'));
-    $('sysMet').innerHTML =
-      tile('', 'Host', sys.hostname || '—', sys.os + '/' + sys.arch) +
-      tile(tCls, 'Temp', sys.temp_f ? sys.temp_f.toFixed(1) + ' °F' : '—', tSub, tempBar(sys.temp_f)) +
-      tile(pCls, 'Supply', pVal, pSub) +
-      tile('', 'Disk', sys.disk_free_gb ? sys.disk_free_gb.toFixed(1) + ' GB free' : '—', sys.disk_total_gb ? sys.disk_total_gb.toFixed(1) + ' GB total' : '');
+    if ($('sysMet')) {
+      $('sysMet').innerHTML =
+        tile('', 'Host', sys.hostname || '—', (sys.os || '') + '/' + (sys.arch || '')) +
+        tile(tCls, 'Temp', sys.temp_f ? sys.temp_f.toFixed(1) + ' °F' : '—', tSub, tempBar(sys.temp_f)) +
+        tile(pCls, 'Supply', pVal, pSub) +
+        tile('', 'Disk', sys.disk_free_gb ? sys.disk_free_gb.toFixed(1) + ' GB free' : '—', sys.disk_total_gb ? sys.disk_total_gb.toFixed(1) + ' GB total' : '');
+    }
     if ($('pwrMsg')) $('pwrMsg').textContent = sys.power_detail || '';
     if ($('pwrAdvice')) $('pwrAdvice').textContent = sys.power_advice || '';
-    $('s_sys').textContent = sys.version || '';
+    if ($('s_sys')) $('s_sys').textContent = sys.version || '';
     if (sys.update_available) {
       $('updBanner').className = 'upd';
       $('updBanner').textContent = 'Update available: ' + sys.local_rev + ' → ' + sys.remote_rev;
       $('updBanner').classList.remove('hide');
-    } else $('updBanner').classList.add('hide');
-  } catch { /* ignore transient */ }
+    } else if ($('updBanner')) $('updBanner').classList.add('hide');
+  } catch (e) {
+    const msg = String(e && e.message || e || 'status failed');
+    if ($('chTable') && !$('chTable').innerHTML) {
+      $('chTable').innerHTML = '<p class="hint">Waiting for feeder status… (' + esc(msg) + ')</p>';
+    }
+    if ($('hstate')) $('hstate').textContent = 'status lag';
+    if ($('hdot')) $('hdot').className = 'dot warn';
+  }
 }
 
 async function refreshLogos() {
